@@ -1,6 +1,6 @@
 # Threadify analyst agent
 
-A separate read-only Harnest 0.18 managed ADK agent for investigating the customer
+A separate read-only Harnest 0.3.1 managed ADK agent for investigating the customer
 support agent's telemetry. It has two authored tools: `list_support_runs` (the
 latest 1–10 runs) and `inspect_run` (a UUID). Both issue fixed GraphQL reads against
 Threadify. Only threads tagged with `harnest_agent=customer_support_agent` are
@@ -10,13 +10,17 @@ Set `THREADIFY_GRAPHQL_URL=http://127.0.0.1:8083/graphql` and
 `THREADIFY_API_KEY` in the server's environment. The key stays in the credential
 provider, with the `threadify-local` audience and `thread:read` scope; it is never
 an argument or tool result. Use a server-side read-only service-account key to
-enforce read access beyond the tool surface. Configure `OLLAMA_MODEL` and
-`OLLAMA_BASE_URL` for an available Ollama model. Cloud model choices send the
+enforce read access beyond the tool surface. When running Harnest directly,
+use an OpenAI-compatible endpoint and set `OPENAI_API_KEY` only if required.
+The [local demo launcher](../threadify-mini-agent/README.md) maps the Ollama
+settings for you. Cloud model choices send the
 chat and returned telemetry to that provider.
 
 ```sh
+export OPENAI_BASE_URL=http://127.0.0.1:11434/v1
+export OPENAI_MODEL='<your-installed-model>'
 harnest test examples/threadify-analyst-agent
-harnest compile examples/threadify-analyst-agent
+harnest compile examples/threadify-analyst-agent --output ./threadify-analyst-agent-build
 harnest serve examples/threadify-analyst-agent --host 127.0.0.1 --port 8121
 ```
 

@@ -13,28 +13,43 @@ const barrier = new Promise(resolve => { unblock = resolve; });
 const input = createInterface({ input: process.stdin });
 input.on('line', line => { if (line === 'continue') unblock(); });
 
+const staleNotified = new Set();
 const fulfill = step(stepName, async ctx => {
   const reservation = await ctx.step('inventory_reserved', () => {
     emit('reserve_called', { runId: ctx.run.id });
     return { reservationId: 'res-1', orderId: ctx.input.orderId };
   });
   emit('reservation_loaded', { runId: ctx.run.id, reservation });
-  const shipment = await ctx.step('shipment_dispatched', async () => {
-    if (version === '1') {
-      emit('blocked', { runId: ctx.run.id });
-      await barrier;
+  try {
+    const shipment = await ctx.step('shipment_dispatched', async () => {
+      if (version === '1') {
+        emit('blocked', { runId: ctx.run.id });
+        await barrier;
+      }
+      emit('ship_called', { runId: ctx.run.id });
+      return { tracking: version === '1' ? 'STALE' : 'TRK-2', reservationId: reservation.reservationId };
+    });
+    return shipment;
+  } catch (err) {
+    if (err?.response?.code === 'lease_lost' && !staleNotified.has(ctx.run.id)) {
+      staleNotified.add(ctx.run.id);
+      emit('stale_rejected', { runId: ctx.run.id });
     }
-    emit('ship_called', { runId: ctx.run.id });
-    return { tracking: version === '1' ? 'STALE' : 'TRK-2', reservationId: reservation.reservationId };
-  });
-  return shipment;
+    throw err;
+  }
 }, { triggerOnly: true, version, timeout: '2m' });
 const conn = await Threadify.connect(url, process.env.THREADIFY_TEST_API_KEY, 'fencing-test-app', {
   steps: [fulfill], stepConcurrency: 1,
 });
-conn.ws.on('message', raw => {
+// Observe the SDK's gRPC RpcTransport adapter so the test harness waits until the
+// Engine acknowledges JobComplete (and catches any post-callback lease_lost).
+const rpc = conn.rpc;
+rpc?.on?.('message', raw => {
   const msg = JSON.parse(raw.toString());
-  if (msg.action === 'job_step_save' && msg.code === 'lease_lost') emit('stale_rejected', { runId: msg.runId });
+  if (msg.action === 'job_step_save' && msg.code === 'lease_lost' && !staleNotified.has(msg.runId)) {
+    staleNotified.add(msg.runId);
+    emit('stale_rejected', { runId: msg.runId });
+  }
   if (msg.action === 'job_complete' && msg.status === 'success') emit('completed', { runId: msg.runId });
 });
 emit('ready');

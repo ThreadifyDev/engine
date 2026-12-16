@@ -18,12 +18,12 @@ import (
 	"go.uber.org/zap"
 )
 
-type mockWSConnection struct {
+type mockSDKConnection struct {
 	writes [][]byte
 	mu     sync.Mutex
 }
 
-func (m *mockWSConnection) WriteJSON(v interface{}) error {
+func (m *mockSDKConnection) WriteJSON(v interface{}) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	data, err := json.Marshal(v)
@@ -34,14 +34,14 @@ func (m *mockWSConnection) WriteJSON(v interface{}) error {
 	return nil
 }
 
-type mockWSMutex struct {
+type mockSDKMutex struct {
 	mu sync.Mutex
 }
 
-func (m *mockWSMutex) Lock()   { m.mu.Lock() }
-func (m *mockWSMutex) Unlock() { m.mu.Unlock() }
+func (m *mockSDKMutex) Lock()   { m.mu.Lock() }
+func (m *mockSDKMutex) Unlock() { m.mu.Unlock() }
 
-type wsEnvelope struct {
+type rpcEnvelope struct {
 	Action       string                        `json:"action"`
 	AckToken     string                        `json:"ackToken"`
 	Notification domain.ValidationNotification `json:"notification"`
@@ -73,8 +73,8 @@ func TestNotificationRouter_Integration(t *testing.T) {
 
 	ownerID := uuid.NewString()
 	sessionID := uuid.NewString()
-	mockConn := &mockWSConnection{}
-	mockMutex := &mockWSMutex{}
+	mockConn := &mockSDKConnection{}
+	mockMutex := &mockSDKMutex{}
 
 	t.Run("HandleConnect", func(t *testing.T) {
 		err := router.HandleConnect(sessionID, ownerID, 10, mockConn, mockMutex)
@@ -129,9 +129,9 @@ func TestNotificationRouter_Integration(t *testing.T) {
 		raw := mockConn.writes[0]
 		mockConn.mu.Unlock()
 
-		t.Logf("raw WS message: %s", string(raw))
+		t.Logf("raw RPC message: %s", string(raw))
 
-		var envelope wsEnvelope
+		var envelope rpcEnvelope
 		require.NoError(t, json.Unmarshal(raw, &envelope))
 
 		assert.Equal(t, "notification", envelope.Action)

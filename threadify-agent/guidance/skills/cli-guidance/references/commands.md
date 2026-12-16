@@ -88,10 +88,11 @@ threadify profiles history --id PROFILE_ID
 threadify skills install --agent all [--project]
 threadify ai
 threadify otel install
-threadify otel init
-threadify otel start --config threadify-otel.yaml
-threadify otel operations
-threadify otel status
+threadify-otel init
+threadify-otel init --service payments
+threadify-otel start --config threadify-otel.toml
+threadify-otel operations
+threadify-otel status
 ```
 
 Use `threadify help <command>`, `threadify help all` or the public command guide for flags beyond these.

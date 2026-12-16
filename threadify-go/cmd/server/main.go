@@ -146,7 +146,7 @@ func loadAndValidateConfig(opts *cliOptions) (*config.Config, error) {
 }
 
 func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
-	// Keep HTTP/1 for the dashboard and legacy WebSockets, and accept native
+	// Keep HTTP/1 for the dashboard, REST, SSE, and gRPC-Web, and accept native
 	// gRPC over HTTP/2 on the same listener. TLS terminates at the ingress;
 	// the ingress must use HTTP/2 on its connection to the Engine as well.
 	protocols := new(http.Protocols)

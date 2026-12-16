@@ -179,8 +179,8 @@ func TestMinimalConfigSuppliesRuntimeDefaults(t *testing.T) {
 	if cfg.Server.Host != "0.0.0.0" || cfg.Server.Port != 8081 || cfg.Logging.Level != "info" {
 		t.Fatalf("unexpected core defaults: server=%+v logging=%+v", cfg.Server, cfg.Logging)
 	}
-	if cfg.Cache.RulebookTTLMs != 18000000 || cfg.WebSocket.MaxInFlightMax != 100 || cfg.WebSocket.MaxInFlightDefault != 10 || cfg.WebSocket.ReadDeadlineSeconds != 60 {
-		t.Fatalf("unexpected cache/ws defaults: cache=%+v ws=%+v", cfg.Cache, cfg.WebSocket)
+	if cfg.Cache.RulebookTTLMs != 18000000 || cfg.SDK.MaxInFlightMax != 100 || cfg.SDK.MaxInFlightDefault != 10 || cfg.SDK.ReadDeadlineSeconds != 60 {
+		t.Fatalf("unexpected cache/sdk defaults: cache=%+v sdk=%+v", cfg.Cache, cfg.SDK)
 	}
 	if cfg.NotificationSystem.DefaultScope != "participant" || len(cfg.NotificationSystem.Scopes) != 3 {
 		t.Fatalf("unexpected notification_system defaults: %+v", cfg.NotificationSystem)

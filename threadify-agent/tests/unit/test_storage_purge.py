@@ -1,4 +1,4 @@
-"""Unit tests for PurgingThreadifyStore: full durability purge, Postgres path, and ephemeral CLI TTL."""
+"""Unit tests for ThreadifySessions: full durability purge, Postgres path, and ephemeral CLI TTL."""
 
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ from harnest.checkpoint import (
 )
 from harnest.continuation import ContinuationRecord
 from harnest.durability import ControlledDurabilityStore, durability_tier
-from harnest.lib.native import HarnestHost
 from harnest.runtime_auth import AuthPrincipal, _activate_authenticated_principal
 from harnest.runtime_run_ownership import RUN_KIND, run_key_for
 from harnest.session import SessionStore
@@ -166,43 +165,27 @@ async def _seed_session_artifacts(store, *, app_id: str, user_id: str, session_i
 
 def test_purging_store_implements_all_harnest_protocols():
     storage_mod = _load_storage()
-    mem_store = storage_mod.PurgingThreadifyStore(MemoryStore())
+    mem_store = storage_mod.ThreadifyMemoryStore()
     assert isinstance(mem_store, HarnestStore)
     assert isinstance(mem_store, SessionStore)
     assert isinstance(mem_store, CheckpointStore)
     assert isinstance(mem_store, ControlledDurabilityStore)
     assert isinstance(mem_store, A2ATaskPersistence)
     assert durability_tier(mem_store) == 3
-    assert mem_store.spec.store == "memory"
+    assert isinstance(mem_store, MemoryStore)
 
-    pg_store = storage_mod.PurgingThreadifyStore(PostgresStore("postgresql://localhost/unused"))
+    pg_store = storage_mod.ThreadifyPostgresStore("postgresql://localhost/unused")
     assert isinstance(pg_store, HarnestStore)
     assert isinstance(pg_store, SessionStore)
     assert durability_tier(pg_store) == 3
-    assert pg_store.spec is None
+    assert isinstance(pg_store, PostgresStore)
 
 
 def test_memory_store_delete_purges_all_durability_records_without_affecting_siblings():
     storage_mod = _load_storage()
 
     async def scenario():
-        host = HarnestHost()
-        closed_children = []
-
-        class FakeChild:
-            async def close(self):
-                closed_children.append("closed")
-
-        fake_child = FakeChild()
-        # Simulate a running specialist bound to target session
-        task = asyncio.create_task(asyncio.sleep(60))
-        key = ("u1", "inv-1", "h1")
-        host._sessions[key] = ("u1", "sess-target")
-        host._running[key] = task
-        host._children[key] = fake_child
-
-        inner = MemoryStore()
-        store = storage_mod.PurgingThreadifyStore(inner, host=host)
+        store = storage_mod.ThreadifyMemoryStore()
         await store.start()
         try:
             # Seed target session (using threadify-agent app_id) and sibling session (using threadify_agent)
@@ -217,8 +200,6 @@ def test_memory_store_delete_purges_all_durability_records_without_affecting_sib
 
             deleted = await store.delete(session_id="sess-target", user_id="u1")
             assert deleted is True
-            assert task.cancelled()
-            assert closed_children == ["closed"]
 
             # Target session and EVERY durability/A2A artifact must be completely gone
             assert await store.get(session_id="sess-target", user_id="u1") is None
@@ -295,13 +276,46 @@ def test_memory_store_delete_purges_all_durability_records_without_affecting_sib
     asyncio.run(scenario())
 
 
+def test_purge_recovers_archived_runs_and_scopes_cleanup_to_the_owner():
+    async def scenario():
+        store = _load_storage().ThreadifyMemoryStore()
+        await store.start()
+        try:
+            app = "threadify_agent"
+            session = "shared-id"
+            for user in ("alice", "bob"):
+                await store.create(session_id=session, user_id=user, state={})
+                for run in ("archived", "current"):
+                    scope = RunScope(app, user, session, run)
+                    await store.begin_run(
+                        application_id=app, user_id=user, session_id=session,
+                        run_id=run, framework="adk",
+                    )
+                    await store.put(_checkpoint(run, "cp"), scope=scope, expected_revision=None)
+                    await store.transition(scope=scope, expected_status="running", status="completed")
+                prefix = journal_prefix(app, user, session, "archived", task=False)
+                for index in range(101):
+                    await store.put_record("tool", prefix + str(index), {"result": "private"})
+
+            assert await store.delete(user_id="alice", session_id=session)
+            for user, count in (("alice", 0), ("bob", 101)):
+                prefix = journal_prefix(app, user, session, "archived", task=False)
+                assert len((await store.list_records("tool", prefix, limit=200)).records) == count
+                for run in ("archived", "current"):
+                    saved = await store.get_run(scope=RunScope(app, user, session, run))
+                    assert (saved is None) == (user == "alice")
+        finally:
+            await store.close()
+
+    asyncio.run(scenario())
+
+
 def test_ephemeral_cli_sessions_hidden_from_browser_and_reaped_after_ttl():
     storage_mod = _load_storage()
 
     async def scenario():
         now = [1000.0]
-        store = storage_mod.PurgingThreadifyStore(
-            MemoryStore(),
+        store = storage_mod.ThreadifyMemoryStore(
             ttl_seconds=60.0,
             sweep_interval_seconds=0.02,
             clock=lambda: now[0],
@@ -348,7 +362,7 @@ def test_ephemeral_cli_sessions_hidden_from_browser_and_reaped_after_ttl():
                 assert await store.get_record("run_state", s2_key) is None
                 assert (await store.list_records("checkpoint", s2_key + "/", limit=20)).records == ()
                 # Active lease protected s3-cli from reaper
-                assert ("u1", "s3-cli") in store._inner._sessions
+                assert await store.get(session_id="s3-cli", user_id="u1") is not None
 
             # Immediately after lease ends, s3-cli is still alive (timestamp refreshed to 1061.0)
             assert await store.get(session_id="s3-cli", user_id="u1") is not None
@@ -379,6 +393,12 @@ class _FakePostgresConn:
         q = " ".join(sql.split())
         if q.startswith("SELECT pg_advisory_") or "CREATE TABLE" in q or "INSERT INTO harnest_schema_migrations" in q:
             return "OK"
+        if q.startswith("DELETE FROM harnest_a2a_tasks WHERE user_id=$1 AND context_id=$2"):
+            keys = [key for key, row in self.db["a2a"].items()
+                    if (row["user_id"], row["context_id"]) == args]
+            for key in keys:
+                del self.db["a2a"][key]
+            return f"DELETE {len(keys)}"
         if q.startswith("DELETE FROM harnest_durable_records WHERE kind=$1 AND key=$2"):
             kind, key, now, expected_version = args
             row = self.db["durable"].get((kind, key))
@@ -532,9 +552,8 @@ def test_postgres_store_purge_and_reaper_path():
             "now": lambda: datetime.fromtimestamp(clock_now[0], tz=timezone.utc),
         }
         pool = _FakePool(db)
-        pg_inner = PostgresStore("postgresql://fake/test", _pool=pool)
-        store = storage_mod.PurgingThreadifyStore(
-            pg_inner,
+        store = storage_mod.ThreadifyPostgresStore(
+            "postgresql://fake/test", _pool=pool,
             ttl_seconds=30.0,
             sweep_interval_seconds=60.0,
             clock=lambda: clock_now[0],
@@ -556,9 +575,13 @@ def test_postgres_store_purge_and_reaper_path():
                 state={"title": "Keep me"},
             )
 
-            # Simulate process restart where in-memory _ephemeral map is empty
-            store._ephemeral.clear()
-            store._session_runs.clear()
+            # Reopen the database with a fresh process-local store.
+            await store.close()
+            store = storage_mod.ThreadifyPostgresStore(
+                "postgresql://fake/test", _pool=pool, ttl_seconds=30.0,
+                sweep_interval_seconds=60.0, clock=lambda: clock_now[0],
+            )
+            await store.start()
             clock_now[0] += 35.0
 
             reaped = await store.reap_expired()
@@ -585,7 +608,7 @@ def test_delete_cancels_active_lease_without_deadlocking_or_affecting_siblings()
     storage_mod = _load_storage()
 
     async def scenario():
-        store = storage_mod.PurgingThreadifyStore(MemoryStore())
+        store = storage_mod.ThreadifyMemoryStore()
         await store.start()
         try:
             await store.create(
@@ -642,12 +665,12 @@ def test_delete_cancels_active_lease_without_deadlocking_or_affecting_siblings()
             assert deleted is True
             assert target_cancelled is True
             assert ("u1", "sess-active") not in store._ephemeral
-            assert ("u1", "sess-active") not in store._active_leases
+            assert not store.session_active(user_id="u1", session_id="sess-active")
             assert await store.get(session_id="sess-active", user_id="u1") is None
 
             # Sibling session's active lease is untouched.
             assert not t_sibling.done()
-            assert ("u1", "sess-sibling") in store._active_leases
+            assert store.session_active(user_id="u1", session_id="sess-sibling")
             sibling_release.set()
             await asyncio.wait_for(t_sibling, timeout=1.0)
             with pytest.raises(asyncio.CancelledError):

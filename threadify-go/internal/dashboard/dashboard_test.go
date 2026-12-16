@@ -22,10 +22,14 @@ func TestDashboardRoutesAndAPIIsolation(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, r.Code, r.Body.String())
 		}
 	}
-	for _, path := range []string{"/auth/session", "/auth/managed/start", "/api/user/profile", "/graphql", "/v1/rulebooks", "/v1/missing", "/threads", "/mcp", "/sse", "/health", "/metrics", "/missing"} {
+	for _, path := range []string{
+		"/auth/session", "/auth/managed/start", "/api/user/profile",
+		"/graphql", "/v1/rulebooks", "/v1/missing",
+		"/threadify.v1.ThreadifyService/Connect",
+		"/mcp", "/sse", "/health", "/metrics", "/missing",
+	} {
 		r := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", path, nil)
-		req.Header.Set("Upgrade", "websocket")
 		handler.ServeHTTP(r, req)
 		if r.Code != 418 || r.Header().Get("X-API-Path") != path {
 			t.Fatalf("API route intercepted: %s", path)

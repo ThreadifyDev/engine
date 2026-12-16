@@ -14,7 +14,6 @@ endpoints:
     port: 8081
     protocol: http
     streaming: true
-    websocket: true
     httpVersions: [h1, h2]
 env:
   # Set both URLs to match your public --route origin before deploying.

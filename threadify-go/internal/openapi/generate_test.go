@@ -36,4 +36,5 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 	} {
 		require.Contains(t, spec, want)
 	}
+	require.NotContains(t, spec, "\n  /threads:")
 }

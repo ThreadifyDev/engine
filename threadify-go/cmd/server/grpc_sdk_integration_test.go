@@ -137,11 +137,11 @@ const response = await fetch(base + '/v1/rulebooks/sync', {
   body: JSON.stringify({source, compiled:source, publish:true})
 });
 assert.equal(response.status, 200, await response.text());
-const connection = await Threadify.connect(base, key, 'grpc-node', {transport:'grpc'});
-const legacy = await Threadify.connect(base, key, 'legacy-peer');
+const connection = await Threadify.connect(base, key, 'grpc-node');
+const peerConnection = await Threadify.connect(base, key, 'grpc-peer');
 try {
-  const thread = await connection.thread(process.env.THREADIFY_TEST_THREAD_KEY, {rulebook:name + ':1', refs:{transport:'grpc'}});
-  const peer = await legacy.thread(process.env.THREADIFY_TEST_THREAD_KEY);
+  const thread = await connection.thread(process.env.THREADIFY_TEST_THREAD_KEY, {rulebook:name + ':1', refs:{protocol:'grpc'}});
+  const peer = await peerConnection.thread(process.env.THREADIFY_TEST_THREAD_KEY);
   assert.equal(peer.threadId, thread.threadId);
   const grant = await thread.can('received');
   assert.equal(grant.decision, 'allowed');
@@ -161,7 +161,7 @@ try {
   console.log(JSON.stringify({thread_id:thread.threadId, rulebook:name + ':1'}));
 } finally {
   await connection.close();
-  await legacy.close();
+  await peerConnection.close();
 }
 `
 
@@ -180,7 +180,7 @@ func main() {
 func run() error {
   ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
   defer cancel()
-  conn, err := threadify.Connect(ctx, os.Getenv("THREADIFY_ENGINE_URL"), os.Getenv("THREADIFY_TEST_API_KEY"), threadify.WithGRPC(), threadify.WithRequestTimeout(10*time.Second))
+  conn, err := threadify.Connect(ctx, os.Getenv("THREADIFY_ENGINE_URL"), os.Getenv("THREADIFY_TEST_API_KEY"), threadify.WithRequestTimeout(10*time.Second))
   if err != nil { return err }
   defer conn.Close()
   thread, err := conn.Thread(ctx, os.Getenv("THREADIFY_TEST_THREAD_KEY"))
@@ -206,7 +206,7 @@ import os
 import time
 from threadify import Threadify
 async def main():
-    conn = await Threadify.connect(os.environ['THREADIFY_ENGINE_URL'], os.environ['THREADIFY_TEST_API_KEY'], transport='grpc', service_name='grpc-python')
+    conn = await Threadify.connect(os.environ['THREADIFY_ENGINE_URL'], os.environ['THREADIFY_TEST_API_KEY'], service_name='grpc-python')
     try:
         thread = await conn.thread(os.environ['THREADIFY_TEST_THREAD_KEY'])
         assert thread.thread_id == os.environ['THREADIFY_TEST_THREAD_ID']
@@ -229,7 +229,6 @@ asyncio.run(main())
 // models browser requests; preflight assertions cover Engine CORS separately.
 const grpcBrowserSmoke = `
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 const { ThreadifyBrowser } = await import(pathToFileURL(process.env.THREADIFY_TEST_ROOT + '/threadify-sdk/src/browser.js'));
 const base = process.env.THREADIFY_ENGINE_URL;
@@ -259,7 +258,7 @@ globalThis.fetch = (url, options = {}) => {
   assert.equal(headers.has('X-API-Key'), false);
   return nativeFetch(url, {...options, headers});
 };
-const connection = await ThreadifyBrowser.connect(base, {transport:'grpc', getAccessToken:mint});
+const connection = await ThreadifyBrowser.connect(base, {getAccessToken:mint});
 try {
   const {result: opened} = await connection.step(threadKey, 'received', ctx => {
     ctx.thread({rulebook:process.env.THREADIFY_TEST_RULEBOOK});
@@ -283,23 +282,6 @@ try {
   await assert.rejects(thread.complete(), /grant|denied|scope/i);
   await thread.addRefs({scope_survived:'yes'});
   if (new URL(base).pathname === '/') {
-    // Verify the same grant against the browser WebSocket handler. Node's
-    // built-in WebSocket does not let the fixture supply a browser Origin.
-    const WS = createRequire(process.env.THREADIFY_TEST_ROOT + '/threadify-sdk/package.json')('ws');
-    globalThis.WebSocket = class extends WS {
-      constructor(url) { super(url, { origin }); }
-    };
-    const socket = await ThreadifyBrowser.connect(base, {getAccessToken:mint});
-    try {
-      const {result} = await socket.step(threadKey, 'received', ctx => {
-        ctx.addContext({source:'browser-websocket'});
-        return ctx;
-      });
-      assert.equal(result.threadId, opened.threadId);
-      await assert.rejects(socket.step(threadKey + ':denied', 'received', () => {}), /grant|denied|scope/i);
-    } finally {
-      await socket.close();
-    }
     // The production HTTP server has a 30s write timeout for ordinary routes.
     // A valid browser wait must survive it and end at its own RPC deadline.
     const started = performance.now();

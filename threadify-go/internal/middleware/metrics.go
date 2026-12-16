@@ -49,21 +49,6 @@ var (
 		},
 	)
 
-	websocketConnectionsTotal = promauto.NewCounterVec(
-		prometheus.CounterOpts{
-			Name: "websocket_connections_total",
-			Help: "Total number of WebSocket connections",
-		},
-		[]string{"action"},
-	)
-
-	activeWebsocketConnections = promauto.NewGauge(
-		prometheus.GaugeOpts{
-			Name: "active_websocket_connections",
-			Help: "Number of active WebSocket connections",
-		},
-	)
-
 	databaseQueryDuration = promauto.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    "database_query_duration_seconds",
@@ -108,21 +93,6 @@ func RecordRulebookValidation(isValid bool) {
 // RecordRulebookVersionCreated increments rulebook version counter
 func RecordRulebookVersionCreated() {
 	rulebookVersionsCreated.Inc()
-}
-
-// RecordWebSocketConnection records WebSocket connection metrics
-func RecordWebSocketConnection(action string) {
-	websocketConnectionsTotal.WithLabelValues(action).Inc()
-}
-
-// IncrementActiveWebSocketConnections increments active WebSocket connections
-func IncrementActiveWebSocketConnections() {
-	activeWebsocketConnections.Inc()
-}
-
-// DecrementActiveWebSocketConnections decrements active WebSocket connections
-func DecrementActiveWebSocketConnections() {
-	activeWebsocketConnections.Dec()
 }
 
 // RecordDatabaseQuery records database query duration

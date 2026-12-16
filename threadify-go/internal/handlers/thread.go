@@ -5,20 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/rbac"
-	"threadify-go/shared/registry"
 	"time"
 
 	"go.uber.org/zap"
 
-	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/dto"
@@ -54,15 +49,10 @@ const (
 	StatusSuccess = "success"
 	StatusError   = "error"
 
-	defaultWebSocketReadLimitBytes = int64(2 * 1024 * 1024) // 2MB safety cap before auth/plan resolution
-	readLimitOverheadBytes         = int64(64 * 1024)       // JSON envelope overhead allowance
-	defaultReadDeadlineSeconds     = 60                     // fallback if not set in config
-	pingWriteTimeoutSeconds        = 5                      // write deadline for sending a ping frame
+	defaultSDKMessageLimitBytes = int64(2 * 1024 * 1024) // 2MB message size safety cap
 )
 
-var upgrader websocket.Upgrader
-
-type WebSocketHandler struct {
+type SDKDispatcher struct {
 	waitMu               sync.Mutex
 	activeWaits          int
 	threadService        domain.ThreadService
@@ -73,17 +63,12 @@ type WebSocketHandler struct {
 	planService          domain.PlanService
 	jobService           *service.JobService
 	sessions             sync.Map
-	websocketConfig      *config.WebSocketConfig
+	sdkConfig            *config.SDKConfig
 	logger               *zap.Logger
-	lifecycleMu          sync.Mutex
-	shuttingDown         bool
-	activeHandlers       int
-	connections          map[*websocket.Conn]struct{}
-	shutdownDone         chan struct{}
 }
 
-type WSSession struct {
-	conn          domain.WSConnection
+type SDKSession struct {
+	conn          domain.SDKConnection
 	sessionID     string
 	ownerID       string
 	companyID     string
@@ -100,7 +85,7 @@ type WSSession struct {
 	sendMu        sync.Mutex
 }
 
-func (s *WSSession) withTeamContext(ctx context.Context) context.Context {
+func (s *SDKSession) withTeamContext(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -115,13 +100,13 @@ func (s *WSSession) withTeamContext(ctx context.Context) context.Context {
 	return ctx
 }
 
-func (s *WSSession) isAuthenticated() bool {
+func (s *SDKSession) isAuthenticated() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.ownerID != "" && s.companyID != ""
 }
 
-func (s *WSSession) canWrite() bool {
+func (s *SDKSession) canWrite() bool {
 	s.mu.Lock()
 	roles := s.roles
 	browserToken := s.browserToken
@@ -193,7 +178,7 @@ func recordThreadResolveError(started *domain.StartThreadResponse, threadKey str
 	return &dto.RecordEventResponse{Action: ActionRecordThreadEvent, Status: StatusError, Code: code, Message: message, ThreadKey: threadKey}
 }
 
-func recordSessionThread(session *WSSession, threadID string) {
+func recordSessionThread(session *SDKSession, threadID string) {
 	session.mu.Lock()
 	if !slices.Contains(session.threadIDs, threadID) {
 		session.threadIDs = append(session.threadIDs, threadID)
@@ -205,7 +190,7 @@ func recordSessionThread(session *WSSession, threadID string) {
 // created or resumed through the same path as the thread action, then the step
 // is recorded against it in the same message. Requests that send threadId are
 // unchanged. It returns a response only when the request must fail.
-func (h *WebSocketHandler) resolveRecordThread(ctx context.Context, session *WSSession, req *dto.RecordEventRequest) *dto.RecordEventResponse {
+func (h *SDKDispatcher) resolveRecordThread(ctx context.Context, session *SDKSession, req *dto.RecordEventRequest) *dto.RecordEventResponse {
 	req.ThreadKey = strings.TrimSpace(req.ThreadKey)
 	if req.ThreadKey == "" {
 		if req.Thread != nil {
@@ -296,38 +281,30 @@ func dtoJoinThreadResponseFromDomain(r *domain.JoinThreadResponse) *dto.JoinThre
 	}
 }
 
-func NewWebSocketHandler(
+func NewSDKDispatcher(
 	threadService domain.ThreadService,
 	stepEventService domain.StepEventProcessor,
 	invitationService domain.InvitationTokenService,
 	notificationConsumer domain.NotificationConsumer,
 	notificationRouter domain.NotificationRouter,
 	planService domain.PlanService,
-	websocketConfig *config.WebSocketConfig,
+	sdkConfig *config.SDKConfig,
 	logger *zap.Logger,
-) *WebSocketHandler {
-	upgrader = websocket.Upgrader{
-		CheckOrigin:       sharedauth.BrowserOriginAllowed,
-		HandshakeTimeout:  time.Duration(websocketConfig.HandshakeTimeoutSeconds) * time.Second,
-		ReadBufferSize:    websocketConfig.ReadBufferSize,
-		WriteBufferSize:   websocketConfig.WriteBufferSize,
-		EnableCompression: true,
-	}
-
-	return &WebSocketHandler{
+) *SDKDispatcher {
+	return &SDKDispatcher{
 		threadService:        threadService,
 		stepEventService:     stepEventService,
 		invitationService:    invitationService,
 		notificationConsumer: notificationConsumer,
 		notificationRouter:   notificationRouter,
 		planService:          planService,
-		websocketConfig:      websocketConfig,
+		sdkConfig:            sdkConfig,
 		logger:               logger,
 	}
 }
 
-// enforceCredits verifies Registry license access for authenticated WebSocket actions.
-func (s *WSSession) enforceCredits(planSvc domain.PlanService, action string) *dto.ErrorResponse {
+// enforceCredits verifies Registry license access for authenticated SDK session actions.
+func (s *SDKSession) enforceCredits(planSvc domain.PlanService, action string) *dto.ErrorResponse {
 	if action == ActionConnect || action == ActionCloseThread || action == ActionThreadEnd || action == ActionCloseConnection || s.companyID == "" {
 		return nil
 	}
@@ -347,294 +324,7 @@ func (s *WSSession) enforceCredits(planSvc domain.PlanService, action string) *d
 	return nil
 }
 
-func (h *WebSocketHandler) beginWSHandler() bool {
-	h.lifecycleMu.Lock()
-	defer h.lifecycleMu.Unlock()
-	if h.shuttingDown {
-		return false
-	}
-	h.activeHandlers++
-	return true
-}
-
-func (h *WebSocketHandler) endWSHandler() {
-	h.lifecycleMu.Lock()
-	h.activeHandlers--
-	if h.shuttingDown && h.activeHandlers == 0 {
-		close(h.shutdownDone)
-	}
-	h.lifecycleMu.Unlock()
-}
-
-func (h *WebSocketHandler) registerWSConn(conn *websocket.Conn) bool {
-	h.lifecycleMu.Lock()
-	defer h.lifecycleMu.Unlock()
-	if h.shuttingDown {
-		return false
-	}
-	if h.connections == nil {
-		h.connections = make(map[*websocket.Conn]struct{})
-	}
-	h.connections[conn] = struct{}{}
-	return true
-}
-
-func (h *WebSocketHandler) unregisterWSConn(conn *websocket.Conn) {
-	h.lifecycleMu.Lock()
-	delete(h.connections, conn)
-	h.lifecycleMu.Unlock()
-}
-
-func (h *WebSocketHandler) wsReadDeadline() time.Duration {
-	deadlineSecs := h.websocketConfig.ReadDeadlineSeconds
-	if deadlineSecs <= 0 {
-		deadlineSecs = defaultReadDeadlineSeconds
-	}
-	return time.Duration(deadlineSecs) * time.Second
-}
-
-// startWSPinger sends a WebSocket ping frame at half the read-deadline interval
-// to keep TCP connections alive through proxies and load balancers.
-func startWSPinger(conn *websocket.Conn, session *WSSession, readDeadline time.Duration) func() {
-	pingStop := make(chan struct{})
-	pingDone := make(chan struct{})
-	go func() {
-		defer close(pingDone)
-		ticker := time.NewTicker(readDeadline / 2)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-pingStop:
-				return
-			case <-ticker.C:
-				session.sendMu.Lock()
-				writeDeadline := time.Now().Add(pingWriteTimeoutSeconds * time.Second)
-				_ = conn.WriteControl(websocket.PingMessage, nil, writeDeadline)
-				session.sendMu.Unlock()
-			}
-		}
-	}()
-	return func() {
-		close(pingStop)
-		// Unblock a pending control-frame write before waiting for the pinger.
-		_ = conn.Close()
-		<-pingDone
-	}
-}
-
-func (h *WebSocketHandler) HandleWebSocket(c *gin.Context) {
-	if !h.beginWSHandler() {
-		c.AbortWithStatus(http.StatusServiceUnavailable)
-		return
-	}
-	defer h.endWSHandler()
-
-	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
-	if err != nil {
-		h.logger.Error("websocket upgrade error", zap.Error(err))
-		return
-	}
-	defer conn.Close()
-	if !h.registerWSConn(conn) {
-		return
-	}
-	defer h.unregisterWSConn(conn)
-
-	conn.SetReadLimit(defaultWebSocketReadLimitBytes)
-	readDeadline := h.wsReadDeadline()
-	// Reset read deadline whenever a pong arrives so the pinger keeps the
-	// connection alive through proxies and load balancers.
-	conn.SetPongHandler(func(string) error {
-		return conn.SetReadDeadline(time.Now().Add(readDeadline))
-	})
-
-	sessionCtx, cancelSession := context.WithCancel(c.Request.Context())
-	session := &WSSession{
-		conn:          conn,
-		sessionID:     uuid.New().String(),
-		ctx:           sessionCtx,
-		browserOrigin: c.Request.Header.Get("Origin"),
-	}
-
-	waits := newSocketWaits(h)
-	var stopWaitsOnce sync.Once
-	stopWaits := func() { stopWaitsOnce.Do(func() { cancelSession(); _ = conn.Close(); waits.stop() }) }
-	defer stopWaits()
-
-	stopPinger := startWSPinger(conn, session, readDeadline)
-	defer stopPinger()
-
-	h.serveWSLoop(conn, session, waits, readDeadline)
-	stopWaits()
-	h.disconnectWSSession(session)
-}
-
-func (h *WebSocketHandler) serveWSLoop(conn *websocket.Conn, session *WSSession, waits *socketWaits, readDeadline time.Duration) {
-	for {
-		conn.SetReadDeadline(time.Now().Add(readDeadline))
-		messageType, msgBytes, err := conn.ReadMessage()
-		receivedAt := time.Now()
-		if err != nil {
-			return
-		}
-		if err := registry.Default().CheckBatch(session.ctx,
-			registry.Usage{Metric: registry.InputRequests, Count: 1},
-			registry.Usage{Metric: registry.InputBytes, Count: int64(len(msgBytes))}); err != nil {
-			session.closeForRegistryError(err)
-			return
-		}
-		if messageType != websocket.TextMessage {
-			continue
-		}
-		if !h.handleWSFrame(session, waits, msgBytes, receivedAt) {
-			return
-		}
-	}
-}
-
-func (h *WebSocketHandler) handleWSFrame(session *WSSession, waits *socketWaits, msgBytes []byte, receivedAt time.Time) bool {
-	var msg map[string]interface{}
-	if err := json.Unmarshal(msgBytes, &msg); err != nil {
-		return session.SendMessage(h.newErrorResponse("error", "Invalid JSON payload", err.Error())) == nil
-	}
-
-	action, _ := msg["action"].(string)
-	if handled, keepGoing := h.handleWSBrowserFrame(session, action, msg, msgBytes); handled {
-		return keepGoing
-	}
-	if action == "cancelWait" {
-		target, _ := msg["targetRequestId"].(string)
-		waits.cancel(target)
-		return session.SendMessage(correlatedResponse(map[string]interface{}{"action": "cancelWait", "status": "success"}, msg)) == nil
-	}
-	if action == ActionConnect {
-		waits.cancelAll()
-	}
-	return h.dispatchWSFrameAction(session, waits, action, msg, msgBytes, receivedAt)
-}
-
-func (h *WebSocketHandler) handleWSBrowserFrame(session *WSSession, action string, msg map[string]interface{}, raw []byte) (handled bool, keepGoing bool) {
-	if session.browserToken == "" {
-		return false, true
-	}
-	if action == "renewBrowserToken" {
-		return true, h.renewWSBrowserToken(session, action, msg)
-	}
-	if action == ActionConnect {
-		return true, session.SendMessage(h.newErrorResponse(action, "Already connected", "")) == nil
-	}
-	// Match the action DTO's JSON decoding, including case-insensitive field
-	// names, so the grant always covers the exact target the handler will use.
-	var target struct {
-		ThreadID  string `json:"threadId"`
-		ThreadKey string `json:"threadKey"`
-	}
-	if err := json.Unmarshal(raw, &target); err != nil {
-		return true, session.SendMessage(correlatedResponse(h.newErrorResponse(action, "Invalid thread target", ""), msg)) == nil
-	}
-	capability, authErr := sharedauth.VerifyBrowserCapability(session.ctx, session.browserToken, session.browserOrigin)
-	session.mu.Lock()
-	created := slices.Clone(session.threadIDs)
-	session.mu.Unlock()
-	if authErr != nil || !capability.Allows(action, target.ThreadID, target.ThreadKey, created) {
-		return true, session.SendMessage(correlatedResponse(h.newErrorResponse(action, "Browser grant denied or expired", ""), msg)) == nil
-	}
-	return false, true
-}
-
-func (h *WebSocketHandler) renewWSBrowserToken(session *WSSession, action string, msg map[string]interface{}) bool {
-	token, _ := msg["browserToken"].(string)
-	capability, authErr := sharedauth.VerifyBrowserCapability(session.ctx, token, session.browserOrigin)
-	if authErr != nil || capability.OwnerID != session.ownerID || capability.CompanyID != session.companyID {
-		return session.SendMessage(correlatedResponse(h.newErrorResponse(action, "Browser grant denied", ""), msg)) == nil
-	}
-	session.browserToken = token
-	return session.SendMessage(correlatedResponse(map[string]any{"action": action, "status": StatusSuccess}, msg)) == nil
-}
-
-func (h *WebSocketHandler) dispatchWSFrameAction(session *WSSession, waits *socketWaits, action string, msg map[string]interface{}, msgBytes []byte, receivedAt time.Time) bool {
-	slot, waitErr := h.beginSocketWait(session.withTeamContext(session.ctx), action, msg, msgBytes, waits, receivedAt)
-	if waitErr != nil {
-		return session.SendMessage(correlatedResponse(h.newErrorResponse(action, waitErr.Error(), ""), msg)) == nil
-	}
-	requestCtx := session.ctx
-	if slot != nil {
-		requestCtx = slot.ctx
-	}
-	response := h.handleMessageContext(action, msg, msgBytes, session, requestCtx)
-	if slot != nil {
-		if h.deferSocketResponse(action, msgBytes, msg, response, session, slot) {
-			return true
-		}
-		slot.finish()
-	}
-	if err := session.SendMessage(correlatedResponse(response, msg)); err != nil {
-		return false
-	}
-	h.drainAppJobsIfRegistered(action, response, session.sessionID)
-	return action != ActionCloseConnection
-}
-
-func (h *WebSocketHandler) drainAppJobsIfRegistered(action string, response interface{}, sessionID string) {
-	if action != ActionRegisterJobs || h.jobService == nil {
-		return
-	}
-	if m, ok := response.(map[string]interface{}); ok && m["status"] == StatusSuccess {
-		h.jobService.DrainAppJobsForSession(sessionID)
-	}
-}
-
-func (h *WebSocketHandler) disconnectWSSession(session *WSSession) {
-	if h.jobService != nil {
-		h.jobService.HandleAppWorkerDisconnect(context.Background(), session.sessionID)
-	}
-	if session.ownerID == "" {
-		return
-	}
-	if session.browserToken == "" {
-		h.sessions.Delete(session.ownerID)
-	}
-	h.threadService.HandleClose(session.ownerID)
-	h.unsubscribeFromNotifications(session)
-
-	if h.notificationRouter != nil {
-		if err := h.notificationRouter.HandleDisconnect(session.sessionID); err != nil {
-			h.logger.Warn("failed to disconnect notification session",
-				zap.String("session_id", session.sessionID), zap.Error(err))
-		}
-	}
-}
-
-// Shutdown rejects new upgrades, closes every upgraded connection (including
-// connections that never authenticated), and waits for handlers and pingers.
-// HTTP server shutdown alone does not wait for hijacked WebSocket connections.
-func (h *WebSocketHandler) Shutdown(ctx context.Context) error {
-	h.lifecycleMu.Lock()
-	if !h.shuttingDown {
-		h.shuttingDown = true
-		h.shutdownDone = make(chan struct{})
-		if h.activeHandlers == 0 {
-			close(h.shutdownDone)
-		}
-	}
-	done := h.shutdownDone
-	connections := make([]*websocket.Conn, 0, len(h.connections))
-	for conn := range h.connections {
-		connections = append(connections, conn)
-	}
-	h.lifecycleMu.Unlock()
-	for _, conn := range connections {
-		_ = conn.Close()
-	}
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func (h *WebSocketHandler) newErrorResponse(action, message, details string) dto.ErrorResponse {
+func (h *SDKDispatcher) newErrorResponse(action, message, details string) dto.ErrorResponse {
 	return dto.ErrorResponse{
 		Action:  action,
 		Status:  StatusError,
@@ -643,45 +333,46 @@ func (h *WebSocketHandler) newErrorResponse(action, message, details string) dto
 	}
 }
 
-func (h *WebSocketHandler) handleMessage(action string, msg map[string]interface{}, msgBytes []byte, session *WSSession) interface{} {
+func (h *SDKDispatcher) handleMessage(action string, msg map[string]interface{}, msgBytes []byte, session *SDKSession) interface{} {
 	return h.handleMessageContext(action, msg, msgBytes, session, session.ctx)
 }
-type wsActionFunc func(h *WebSocketHandler, ctx context.Context, action string, msgBytes []byte, session *WSSession) interface{}
 
-var wsActionDispatch = map[string]wsActionFunc{
-	ActionConnect:           func(h *WebSocketHandler, ctx context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleConnectAction(ctx, s, b) },
-	ActionStartThread:       (*WebSocketHandler).handleStartThreadAction,
-	"thread":                (*WebSocketHandler).handleStartThreadAction,
-	domain.WaitActionCan:     (*WebSocketHandler).handleWaitAction,
-	domain.WaitActionWaitFor: (*WebSocketHandler).handleWaitAction,
-	ActionRecordThreadEvent: func(h *WebSocketHandler, ctx context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleRecordEventAction(ctx, s, b) },
-	ActionAddRefs:           func(h *WebSocketHandler, ctx context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleAddRefsAction(ctx, s, b) },
-	ActionCloseConnection:   func(_ *WebSocketHandler, _ context.Context, _ string, _ []byte, _ *WSSession) interface{} {
+type sdkActionFunc func(h *SDKDispatcher, ctx context.Context, action string, msgBytes []byte, session *SDKSession) interface{}
+
+var sdkActionDispatch = map[string]sdkActionFunc{
+	ActionConnect:           func(h *SDKDispatcher, ctx context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleConnectAction(ctx, s, b) },
+	ActionStartThread:       (*SDKDispatcher).handleStartThreadAction,
+	"thread":                (*SDKDispatcher).handleStartThreadAction,
+	domain.WaitActionCan:     (*SDKDispatcher).handleWaitAction,
+	domain.WaitActionWaitFor: (*SDKDispatcher).handleWaitAction,
+	ActionRecordThreadEvent: func(h *SDKDispatcher, ctx context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleRecordEventAction(ctx, s, b) },
+	ActionAddRefs:           func(h *SDKDispatcher, ctx context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleAddRefsAction(ctx, s, b) },
+	ActionCloseConnection:   func(_ *SDKDispatcher, _ context.Context, _ string, _ []byte, _ *SDKSession) interface{} {
 		return &dto.CloseConnectionResponse{Action: ActionCloseConnection, Status: StatusSuccess, Message: "Connection will be closed"}
 	},
-	ActionInviteParty:     func(h *WebSocketHandler, _ context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleInvitePartyAction(s, b) },
-	ActionJoinThread:      func(h *WebSocketHandler, _ context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleJoinThreadAction(s, b) },
-	ActionAckNotification: func(h *WebSocketHandler, _ context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleAckNotificationAction(s, b) },
-	ActionSubscribe:       func(h *WebSocketHandler, _ context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleSubscribeAction(s, b) },
-	ActionUnsubscribe:     func(h *WebSocketHandler, _ context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleUnsubscribeAction(s, b) },
-	ActionHeartbeat:       func(_ *WebSocketHandler, _ context.Context, _ string, _ []byte, _ *WSSession) interface{} {
+	ActionInviteParty:     func(h *SDKDispatcher, _ context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleInvitePartyAction(s, b) },
+	ActionJoinThread:      func(h *SDKDispatcher, _ context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleJoinThreadAction(s, b) },
+	ActionAckNotification: func(h *SDKDispatcher, _ context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleAckNotificationAction(s, b) },
+	ActionSubscribe:       func(h *SDKDispatcher, _ context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleSubscribeAction(s, b) },
+	ActionUnsubscribe:     func(h *SDKDispatcher, _ context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleUnsubscribeAction(s, b) },
+	ActionHeartbeat:       func(_ *SDKDispatcher, _ context.Context, _ string, _ []byte, _ *SDKSession) interface{} {
 		return map[string]interface{}{"action": ActionHeartbeat, "status": StatusSuccess}
 	},
-	ActionCloseThread:  func(h *WebSocketHandler, _ context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleThreadEndAction(s, b) },
-	ActionThreadEnd:    func(h *WebSocketHandler, _ context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleThreadEndAction(s, b) },
-	ActionRegisterJobs: func(h *WebSocketHandler, ctx context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleRegisterJobs(ctx, s, b) },
-	ActionJobHeartbeat: func(h *WebSocketHandler, ctx context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleJobHeartbeat(ctx, s, b) },
-	ActionJobStepLoad:  func(h *WebSocketHandler, ctx context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleJobStepLoad(ctx, s, b) },
-	ActionJobStepSave:  func(h *WebSocketHandler, ctx context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleJobStepSave(ctx, s, b) },
-	ActionJobComplete:  func(h *WebSocketHandler, ctx context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleJobComplete(ctx, s, b) },
-	ActionJobFail:      func(h *WebSocketHandler, ctx context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleJobFail(ctx, s, b) },
-	ActionJobRelease:   func(h *WebSocketHandler, ctx context.Context, _ string, b []byte, s *WSSession) interface{} { return h.handleJobRelease(ctx, s, b) },
+	ActionCloseThread:  func(h *SDKDispatcher, _ context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleThreadEndAction(s, b) },
+	ActionThreadEnd:    func(h *SDKDispatcher, _ context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleThreadEndAction(s, b) },
+	ActionRegisterJobs: func(h *SDKDispatcher, ctx context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleRegisterJobs(ctx, s, b) },
+	ActionJobHeartbeat: func(h *SDKDispatcher, ctx context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleJobHeartbeat(ctx, s, b) },
+	ActionJobStepLoad:  func(h *SDKDispatcher, ctx context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleJobStepLoad(ctx, s, b) },
+	ActionJobStepSave:  func(h *SDKDispatcher, ctx context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleJobStepSave(ctx, s, b) },
+	ActionJobComplete:  func(h *SDKDispatcher, ctx context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleJobComplete(ctx, s, b) },
+	ActionJobFail:      func(h *SDKDispatcher, ctx context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleJobFail(ctx, s, b) },
+	ActionJobRelease:   func(h *SDKDispatcher, ctx context.Context, _ string, b []byte, s *SDKSession) interface{} { return h.handleJobRelease(ctx, s, b) },
 }
 
-func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]interface{}, msgBytes []byte, session *WSSession, ctx context.Context) interface{} {
-	wsStart := perf.Now()
+func (h *SDKDispatcher) handleMessageContext(action string, msg map[string]interface{}, msgBytes []byte, session *SDKSession, ctx context.Context) interface{} {
+	sdkStart := perf.Now()
 	defer func() {
-		duration := perf.Since(wsStart)
+		duration := perf.Since(sdkStart)
 		metrics.RequestDuration.WithLabelValues(action).Observe(duration.Seconds())
 	}()
 
@@ -691,14 +382,14 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 	if action != ActionConnect {
 		ctx = session.withTeamContext(ctx)
 	}
-	fn, ok := wsActionDispatch[action]
+	fn, ok := sdkActionDispatch[action]
 	if !ok {
 		return h.newErrorResponse(action, "Unknown action: "+action, "")
 	}
 	return fn(h, ctx, action, msgBytes, session)
 }
 
-func (h *WebSocketHandler) handleConnectAction(ctx context.Context, session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleConnectAction(ctx context.Context, session *SDKSession, msgBytes []byte) interface{} {
 	var req dto.ConnectRequest
 	if err := json.Unmarshal(msgBytes, &req); err != nil {
 		return h.newErrorResponse(ActionConnect, "Invalid request format", err.Error())
@@ -727,7 +418,7 @@ func (h *WebSocketHandler) handleConnectAction(ctx context.Context, session *WSS
 	return dtoConnectResponseFromDomain(resp)
 }
 
-func (h *WebSocketHandler) connectWithBrowserToken(ctx context.Context, session *WSSession, req *dto.ConnectRequest) (*domain.ConnectResponse, interface{}) {
+func (h *SDKDispatcher) connectWithBrowserToken(ctx context.Context, session *SDKSession, req *dto.ConnectRequest) (*domain.ConnectResponse, interface{}) {
 	if req.ApiKey != "" || session.browserOrigin == "" {
 		return nil, h.newErrorResponse(ActionConnect, "Browser grant denied", "")
 	}
@@ -765,7 +456,7 @@ func resolveSessionTeam(ctx context.Context, req *dto.ConnectRequest, resp *doma
 	return teamID, isDefaultTeam
 }
 
-func (h *WebSocketHandler) bindConnectedSession(ctx context.Context, session *WSSession, req *dto.ConnectRequest, resp *domain.ConnectResponse) {
+func (h *SDKDispatcher) bindConnectedSession(ctx context.Context, session *SDKSession, req *dto.ConnectRequest, resp *domain.ConnectResponse) {
 	teamID, isDefaultTeam := resolveSessionTeam(ctx, req, resp)
 	session.mu.Lock()
 	session.ownerID = resp.OwnerID
@@ -785,17 +476,17 @@ func (h *WebSocketHandler) bindConnectedSession(ctx context.Context, session *WS
 		return
 	}
 	maxInFlight := req.MaxInFlight
-	if maxInFlight < 1 || maxInFlight > h.websocketConfig.MaxInFlightMax {
-		maxInFlight = h.websocketConfig.MaxInFlightDefault
+	if maxInFlight < 1 || maxInFlight > h.sdkConfig.MaxInFlightMax {
+		maxInFlight = h.sdkConfig.MaxInFlightDefault
 	}
 	if err := h.notificationRouter.HandleConnect(session.sessionID, resp.OwnerID, maxInFlight, session.conn, &session.sendMu); err != nil {
-		perf.LogStructured("WebSocket NATS_SETUP_FAILED", zap.String("session", session.sessionID), zap.Error(err))
+		perf.LogStructured("SDK NATS_SETUP_FAILED", zap.String("session", session.sessionID), zap.Error(err))
 	} else if len(req.SubscribedEvents) > 0 {
 		h.handleSubscribe(session, "global", req.SubscribedEvents)
 	}
 }
 
-func (h *WebSocketHandler) handleStartThreadAction(ctx context.Context, action string, msgBytes []byte, session *WSSession) interface{} {
+func (h *SDKDispatcher) handleStartThreadAction(ctx context.Context, action string, msgBytes []byte, session *SDKSession) interface{} {
 	if !session.canWrite() {
 		return h.newErrorResponse(action, "Insufficient permissions: thread.write required", "")
 	}
@@ -823,7 +514,7 @@ func (h *WebSocketHandler) handleStartThreadAction(ctx context.Context, action s
 	return dtoStartThreadResponseFromDomain(resp)
 }
 
-func (h *WebSocketHandler) handleWaitAction(ctx context.Context, action string, msgBytes []byte, session *WSSession) interface{} {
+func (h *SDKDispatcher) handleWaitAction(ctx context.Context, action string, msgBytes []byte, session *SDKSession) interface{} {
 	var req domain.WaitRequest
 	if err := json.Unmarshal(msgBytes, &req); err != nil {
 		return h.newErrorResponse(action, "Invalid request", "")
@@ -836,7 +527,7 @@ func (h *WebSocketHandler) handleWaitAction(ctx context.Context, action string, 
 	return waiter.HandleWait(ctx, req, session.ownerID, session.companyID)
 }
 
-func (h *WebSocketHandler) handleRecordEventAction(ctx context.Context, session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleRecordEventAction(ctx context.Context, session *SDKSession, msgBytes []byte) interface{} {
 	if !session.canWrite() {
 		return h.newErrorResponse(ActionRecordThreadEvent, "Insufficient permissions: thread.write required", "")
 	}
@@ -880,7 +571,7 @@ func (h *WebSocketHandler) handleRecordEventAction(ctx context.Context, session 
 	return out
 }
 
-func (h *WebSocketHandler) handleAddRefsAction(ctx context.Context, session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleAddRefsAction(ctx context.Context, session *SDKSession, msgBytes []byte) interface{} {
 	if !session.canWrite() {
 		return h.newErrorResponse(ActionAddRefs, "Insufficient permissions: thread.write required", "")
 	}
@@ -896,7 +587,7 @@ func (h *WebSocketHandler) handleAddRefsAction(ctx context.Context, session *WSS
 	return dtoAddRefsResponseFromDomain(resp)
 }
 
-func (h *WebSocketHandler) handleInvitePartyAction(session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleInvitePartyAction(session *SDKSession, msgBytes []byte) interface{} {
 	var req dto.InvitePartyRequest
 	if err := json.Unmarshal(msgBytes, &req); err != nil {
 		return h.newErrorResponse(ActionInviteParty, "Invalid request format", err.Error())
@@ -910,7 +601,7 @@ func (h *WebSocketHandler) handleInvitePartyAction(session *WSSession, msgBytes 
 	})
 }
 
-func (h *WebSocketHandler) handleJoinThreadAction(session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleJoinThreadAction(session *SDKSession, msgBytes []byte) interface{} {
 	var req dto.JoinThreadRequest
 	if err := json.Unmarshal(msgBytes, &req); err != nil {
 		return h.newErrorResponse(ActionJoinThread, "Invalid request format", err.Error())
@@ -926,7 +617,7 @@ func (h *WebSocketHandler) handleJoinThreadAction(session *WSSession, msgBytes [
 	})
 }
 
-func (h *WebSocketHandler) handleAckNotificationAction(session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleAckNotificationAction(session *SDKSession, msgBytes []byte) interface{} {
 	var ackMsg NotificationACKMessage
 	if err := json.Unmarshal(msgBytes, &ackMsg); err != nil {
 		return h.newErrorResponse(ActionAckNotification, "Invalid acknowledgement", "")
@@ -943,7 +634,7 @@ func (h *WebSocketHandler) handleAckNotificationAction(session *WSSession, msgBy
 	return h.handleNotificationAck(session, &ackMsg)
 }
 
-func (h *WebSocketHandler) handleSubscribeAction(session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleSubscribeAction(session *SDKSession, msgBytes []byte) interface{} {
 	var req struct {
 		StepName   string   `json:"stepName"`
 		EventTypes []string `json:"eventTypes"`
@@ -952,7 +643,7 @@ func (h *WebSocketHandler) handleSubscribeAction(session *WSSession, msgBytes []
 	return h.handleSubscribe(session, req.StepName, req.EventTypes)
 }
 
-func (h *WebSocketHandler) handleUnsubscribeAction(session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleUnsubscribeAction(session *SDKSession, msgBytes []byte) interface{} {
 	var req struct {
 		StepName string `json:"stepName"`
 	}
@@ -963,7 +654,7 @@ func (h *WebSocketHandler) handleUnsubscribeAction(session *WSSession, msgBytes 
 	return h.handleUnsubscribe(session, req.StepName)
 }
 
-func (h *WebSocketHandler) handleThreadEndAction(session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleThreadEndAction(session *SDKSession, msgBytes []byte) interface{} {
 	var req struct {
 		ThreadID string `json:"threadId"`
 		Status   string `json:"status"`
@@ -973,7 +664,7 @@ func (h *WebSocketHandler) handleThreadEndAction(session *WSSession, msgBytes []
 	return h.handleThreadEnd(session, req.ThreadID, req.Status, req.Reason)
 }
 
-func (h *WebSocketHandler) handleInviteParty(session *WSSession, req *domain.InvitePartyCmd) interface{} {
+func (h *SDKDispatcher) handleInviteParty(session *SDKSession, req *domain.InvitePartyCmd) interface{} {
 	if req.Action != ActionInviteParty {
 		return h.newErrorResponse(ActionInviteParty, "Invalid action", "")
 	}
@@ -992,7 +683,7 @@ func (h *WebSocketHandler) handleInviteParty(session *WSSession, req *domain.Inv
 	return dtoInvitePartyResponseFromDomain(resp)
 }
 
-func (h *WebSocketHandler) handleJoinThread(session *WSSession, req *domain.JoinThreadCmd) interface{} {
+func (h *SDKDispatcher) handleJoinThread(session *SDKSession, req *domain.JoinThreadCmd) interface{} {
 	if req.Action != ActionJoinThread {
 		return h.newErrorResponse(ActionJoinThread, "Invalid action", "")
 	}
@@ -1020,7 +711,7 @@ func (h *WebSocketHandler) handleJoinThread(session *WSSession, req *domain.Join
 	return dtoJoinThreadResponseFromDomain(resp)
 }
 
-func (h *WebSocketHandler) unsubscribeFromNotifications(session *WSSession) {
+func (h *SDKDispatcher) unsubscribeFromNotifications(session *SDKSession) {
 	if h.notificationConsumer == nil {
 		return
 	}
@@ -1037,7 +728,7 @@ func (h *WebSocketHandler) unsubscribeFromNotifications(session *WSSession) {
 	}
 }
 
-func (h *WebSocketHandler) handleSubscribe(session *WSSession, stepNameRaw string, eventTypes []string) interface{} {
+func (h *SDKDispatcher) handleSubscribe(session *SDKSession, stepNameRaw string, eventTypes []string) interface{} {
 	if stepNameRaw == "" {
 		stepNameRaw = "global"
 	}
@@ -1062,7 +753,7 @@ func (h *WebSocketHandler) handleSubscribe(session *WSSession, stepNameRaw strin
 	return map[string]interface{}{"action": ActionSubscribe, "status": StatusSuccess, "message": fmt.Sprintf("Subscribed to %s", stepNameRaw)}
 }
 
-func (h *WebSocketHandler) handleUnsubscribe(session *WSSession, stepNameRaw string) interface{} {
+func (h *SDKDispatcher) handleUnsubscribe(session *SDKSession, stepNameRaw string) interface{} {
 	if h.notificationRouter == nil {
 		return h.newErrorResponse(ActionUnsubscribe, "Notification router not available", "")
 	}
@@ -1082,7 +773,7 @@ func (h *WebSocketHandler) handleUnsubscribe(session *WSSession, stepNameRaw str
 	return map[string]interface{}{"action": ActionUnsubscribe, "status": StatusSuccess, "message": fmt.Sprintf("Unsubscribed from %s", stepNameRaw)}
 }
 
-func (h *WebSocketHandler) handleNotificationAck(session *WSSession, ackMsg *NotificationACKMessage) interface{} {
+func (h *SDKDispatcher) handleNotificationAck(session *SDKSession, ackMsg *NotificationACKMessage) interface{} {
 	if !session.isAuthenticated() {
 		return h.newErrorResponse(ActionAckNotification, "Authentication required", "")
 	}
@@ -1101,7 +792,7 @@ func (h *WebSocketHandler) handleNotificationAck(session *WSSession, ackMsg *Not
 	}
 }
 
-func (h *WebSocketHandler) handleThreadEnd(session *WSSession, threadID, status, reason string) interface{} {
+func (h *SDKDispatcher) handleThreadEnd(session *SDKSession, threadID, status, reason string) interface{} {
 	if !session.isAuthenticated() {
 		return h.newErrorResponse(ActionThreadEnd, "Authentication required", "")
 	}
@@ -1144,47 +835,10 @@ func (h *WebSocketHandler) handleThreadEnd(session *WSSession, threadID, status,
 	}
 }
 
-// closeForRegistryError sends a bounded transport close without leaking an
-// application payload past quota. WriteControl is safe alongside other writes.
-// Clients must not retry mutations automatically: output denial can follow a
-// successful mutation whose acknowledgement could not be delivered.
-func (s *WSSession) closeForRegistryError(err error) {
-	code, reason := websocket.CloseTryAgainLater, "accounting_unavailable"
-	switch {
-	case errors.Is(err, registry.ErrLimit):
-		code, reason = websocket.ClosePolicyViolation, "registry_allowance_exceeded"
-	case errors.Is(err, registry.ErrUnverified):
-		code, reason = websocket.ClosePolicyViolation, "license_unavailable"
-	}
-	// Real sockets support transport controls; lightweight service mocks only
-	// implement application writes.
-	if conn, ok := s.conn.(interface {
-		WriteControl(int, []byte, time.Time) error
-	}); ok {
-		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
-	}
-}
-
-// SendMessage reserves licensed output before sending application bytes.
-func (s *WSSession) SendMessage(message interface{}) error {
+// SendMessage writes a server-pushed message to the session's RPC transport.
+// Production RPC transports meter their protobuf envelope inside WriteJSON.
+func (s *SDKSession) SendMessage(message interface{}) error {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
-	// RPC transports meter their protobuf envelope rather than the compatibility
-	// JSON representation used by domain handlers.
-	if writer, ok := s.conn.(interface{ WriteMeteredJSON(any) error }); ok {
-		return writer.WriteMeteredJSON(message)
-	}
-	data, err := json.Marshal(message)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := registry.Default().CheckBatch(ctx,
-		registry.Usage{Metric: registry.OutputMessages, Count: 1},
-		registry.Usage{Metric: registry.OutputBytes, Count: int64(len(data) + 1)}); err != nil {
-		s.closeForRegistryError(err)
-		return err
-	}
 	return s.conn.WriteJSON(message)
 }

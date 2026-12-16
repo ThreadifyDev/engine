@@ -9,137 +9,112 @@ import (
 	sharedauth "threadify-go/shared/auth"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/internal/repository/postgres"
+	"github.com/threadify/engine/internal/sdkpb"
 	"github.com/threadify/engine/internal/service"
 	"github.com/threadify/engine/tests/internal/enginetest"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
-// wsConnectAndAuth is a helper that dials, connects and authenticates in one step.
-func wsConnectAndAuth(t *testing.T, apiKey string) *websocket.Conn {
+// grpcConnectAndAuth dials the Engine over native gRPC and authenticates an API key session.
+func grpcConnectAndAuth(t *testing.T, apiKey string) *enginetest.GRPCClient {
 	t.Helper()
-	conn := httpc.DialWS(t, "/threads")
-	t.Cleanup(func() { conn.Close() })
-
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
-		"action": "connect",
-		"apiKey": apiKey,
-	})
-	resp := enginetest.ReadWSWithTimeout(t, conn, 10*time.Second)
-	require.Equal(t, "success", resp["status"], "auth failed: %v", resp)
-	return conn
+	client := httpc.DialGRPC(t)
+	client.Connect(t, apiKey)
+	return client
 }
 
-func TestWebSocket_Auth_InvalidAPIKey(t *testing.T) {
-	conn := httpc.DialWS(t, "/threads")
-	defer conn.Close()
+func TestSDKRPC_Auth_InvalidAPIKey(t *testing.T) {
+	client := httpc.DialGRPC(t)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp, err := client.CallRaw(t.Context(), map[string]any{
 		"action": "connect",
 		"apiKey": "tf_invalid_key_" + uuid.NewString(),
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
+	require.NoError(t, err)
 	assert.Equal(t, "error", resp["status"])
 	assert.NotEmpty(t, resp["message"], "error response must include a message")
 }
 
-func TestWebSocket_Auth_EmptyAPIKey(t *testing.T) {
-	conn := httpc.DialWS(t, "/threads")
-	defer conn.Close()
+func TestSDKRPC_Auth_EmptyAPIKey(t *testing.T) {
+	client := httpc.DialGRPC(t)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	_, err := client.CallRaw(t.Context(), map[string]any{
 		"action": "connect",
 		"apiKey": "",
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	assert.Equal(t, "error", resp["status"])
-	assert.NotEmpty(t, resp["message"])
+	require.Error(t, err)
+	assert.Equal(t, codes.Unauthenticated, status.Code(err))
+	assert.NotEmpty(t, status.Convert(err).Message())
 }
 
-func TestWebSocket_Auth_UnauthenticatedAction(t *testing.T) {
-	conn := httpc.DialWS(t, "/threads")
-	defer conn.Close()
+func TestSDKRPC_Auth_UnauthenticatedAction(t *testing.T) {
+	client := httpc.DialGRPC(t)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	_, err := client.CallRaw(t.Context(), map[string]any{
 		"action":       "startThread",
 		"rulebookName": "any_rulebook",
 		"role":         "actor1",
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	assert.Equal(t, "error", resp["status"])
-	assert.Contains(t, resp["message"], "authenticated",
-		"unauthenticated action must mention authentication requirement")
+	require.Error(t, err)
+	assert.Equal(t, codes.Unauthenticated, status.Code(err))
+	assert.Contains(t, err.Error(), "session",
+		"unauthenticated RPC must mention missing or expired session")
 }
 
-func TestWebSocket_UnknownAction(t *testing.T) {
+func TestSDKRPC_UnknownMethod(t *testing.T) {
 	user := setupTestUser(t)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
-		"action": "totally_unknown_action",
-	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	assert.Equal(t, "error", resp["status"])
-	assert.Contains(t, resp["message"], "Unknown action",
-		"unknown action must be reported clearly")
-	assert.Equal(t, "totally_unknown_action", resp["action"],
-		"error response must echo back the unknown action")
+	_, err := client.InvokeRaw(t.Context(), "TotallyUnknownAction", &sdkpb.EmptyRequest{})
+	require.Error(t, err)
+	assert.Equal(t, codes.Unimplemented, status.Code(err))
 }
 
-func TestWebSocket_MalformedJSON(t *testing.T) {
-	conn := httpc.DialWS(t, "/threads")
-	defer conn.Close()
+func TestSDKRPC_MalformedPayload(t *testing.T) {
+	client := httpc.DialGRPC(t)
 
-	require.NoError(t, conn.WriteMessage(1, []byte(`{"action": "connect", "apiKey": `)))
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	assert.Equal(t, "error", resp["status"])
-	assert.Contains(t, resp["message"], "Invalid JSON payload")
+	_, err := client.InvokeRawBytes(t.Context(), "Connect", []byte{0xff, 0xff, 0xff, 0xff})
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
-func TestWebSocket_StartThread_NonexistentRulebook(t *testing.T) {
+func TestSDKRPC_StartThread_NonexistentRulebook(t *testing.T) {
 	user := setupTestUser(t)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": "does_not_exist_" + uuid.NewString(),
 		"role":         "actor1",
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"])
 	assert.Contains(t, resp["message"], "Failed to load rulebook",
 		"nonexistent rulebook must return descriptive error")
 }
 
-func TestWebSocket_StartThread_MissingRole(t *testing.T) {
+func TestSDKRPC_StartThread_MissingRole(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsRecordRulebook(t, user, false)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	rulebookName := rpcRecordRulebook(t, user, false)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"])
 	assert.NotEmpty(t, resp["message"])
 }
 
 // Record receipts are synchronous. The code rulebook finalizes the verdict
 // asynchronously, so assert both the receipt and its durable live state.
-func wsRecordRulebook(t *testing.T, user *enginetest.TestUser, requireSecondActor bool) string {
+func rpcRecordRulebook(t *testing.T, user *enginetest.TestUser, requireSecondActor bool) string {
 	t.Helper()
-	name := "ws_rulebook_" + uuid.NewString()[:8]
+	name := "rpc_rulebook_" + uuid.NewString()[:8]
 	source := fmt.Sprintf(`const {rulebook,buildRule}=require("@threadify/rules");
  module.exports=rulebook("%s",[buildRule("Finish",{
   on:"stepB",severity:"critical",
@@ -149,18 +124,18 @@ func wsRecordRulebook(t *testing.T, user *enginetest.TestUser, requireSecondActo
    closeThread("Done",{status:"completed"});
   }
  })]);`, name, requireSecondActor)
-	return wsPublishRulebook(t, user, name, source)
+	return rpcPublishRulebook(t, user, name, source)
 }
 
-func wsTimeoutRulebook(t *testing.T, user *enginetest.TestUser, duration string) string {
+func rpcTimeoutRulebook(t *testing.T, user *enginetest.TestUser, duration string) string {
 	t.Helper()
-	name := "ws_timeout_" + uuid.NewString()[:8]
+	name := "rpc_timeout_" + uuid.NewString()[:8]
 	source := fmt.Sprintf(`const { rulebook } = require("@threadify/rules");
 module.exports = rulebook(%q, [], { maxDuration: %q });`, name, duration)
-	return wsPublishRulebook(t, user, name, source)
+	return rpcPublishRulebook(t, user, name, source)
 }
 
-func wsPublishRulebook(t *testing.T, user *enginetest.TestUser, name, source string) string {
+func rpcPublishRulebook(t *testing.T, user *enginetest.TestUser, name, source string) string {
 	t.Helper()
 	pool := env.Postgres.Pool
 	var teamID string
@@ -169,12 +144,12 @@ func wsPublishRulebook(t *testing.T, user *enginetest.TestUser, name, source str
 	repo := postgres.NewRulebookRepository(pool)
 	logger := zap.NewNop()
 	api := service.NewRulebookAPIService(repo, nil, service.NewCodeRulebookService(repo, nil, logger), nil, logger)
-	status, body := api.SyncRulebook(ctx, user.ID, user.CompanyID, user.ID, service.SyncRulebookRequest{Source: source, Compiled: source, Publish: true})
-	require.Equal(t, 200, status, "%#v", body)
+	statusCode, body := api.SyncRulebook(ctx, user.ID, user.CompanyID, user.ID, service.SyncRulebookRequest{Source: source, Compiled: source, Publish: true})
+	require.Equal(t, 200, statusCode, "%#v", body)
 	return name
 }
 
-func requireWSValidation(t *testing.T, threadID string, receipt map[string]interface{}, decision, state, message string) {
+func requireRPCValidation(t *testing.T, threadID string, receipt map[string]any, decision, state, message string) {
 	t.Helper()
 	require.Equal(t, "success", receipt["status"], "%#v", receipt)
 	require.NotEmpty(t, receipt["stepId"])
@@ -192,324 +167,312 @@ func requireWSValidation(t *testing.T, threadID string, receipt map[string]inter
 	}, 5*time.Second, 20*time.Millisecond)
 }
 
-func TestWebSocket_RecordEvent_MissingContext(t *testing.T) {
+func TestSDKRPC_RecordEvent_MissingStepName(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsRecordRulebook(t, user, false)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	rulebookName := rpcRecordRulebook(t, user, false)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
+		"action":     "recordThreadEvent",
+		"threadId":   threadID,
+		"status":     "success",
+		"type":       "managed",
+		"startedAt":  time.Now().Add(-time.Minute).Format(time.RFC3339),
+		"finishedAt": time.Now().Format(time.RFC3339),
+		"context":    map[string]string{},
+	})
+	assert.Equal(t, "error", resp["status"])
+	assert.Contains(t, resp["message"], "StepName is required")
+}
+
+func TestSDKRPC_RecordEvent_OmittedContextDefaultsToEmptyMap(t *testing.T) {
+	user := setupTestUser(t)
+	rulebookName := rpcRecordRulebook(t, user, false)
+	client := grpcConnectAndAuth(t, user.ApiKey)
+
+	startResp := client.Call(t, map[string]any{
+		"action":       "startThread",
+		"rulebookName": rulebookName,
+		"role":         "actor1",
+	})
+	require.Equal(t, "success", startResp["status"])
+	threadID := startResp["threadId"].(string)
+
+	// Protobuf maps have no field presence: omitting context must be treated as an empty map.
+	resp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"status":     "success",
 		"stepName":   "stepA",
 		"type":       "managed",
-		"actor":      "actor1",
 		"startedAt":  time.Now().Add(-time.Minute).Format(time.RFC3339),
 		"finishedAt": time.Now().Format(time.RFC3339),
-		// no context
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	assert.Equal(t, "error", resp["status"])
-	assert.Contains(t, resp["message"], "Context is required")
+	requireRPCValidation(t, threadID, resp, "passed", "success", "")
 }
 
-func TestWebSocket_RecordEvent_OutOfOrder(t *testing.T) {
+func TestSDKRPC_RecordEvent_OutOfOrder(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsRecordRulebook(t, user, false)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	rulebookName := rpcRecordRulebook(t, user, false)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 
 	// Try to record stepB before stepA
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"status":     "success",
 		"stepName":   "stepB",
 		"type":       "managed",
-		"actor":      "actor1",
 		"startedAt":  time.Now().Add(-time.Minute).Format(time.RFC3339),
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	requireWSValidation(t, threadID, resp, "violated", "violated", "Out of order")
+	requireRPCValidation(t, threadID, resp, "violated", "violated", "Out of order")
 }
 
-func TestWebSocket_RecordEvent_FakeThreadID(t *testing.T) {
+func TestSDKRPC_RecordEvent_FakeThreadID(t *testing.T) {
 	user := setupTestUser(t)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   uuid.NewString(),
 		"status":     "success",
 		"stepName":   "stepA",
 		"type":       "managed",
-		"actor":      "actor1",
 		"startedAt":  time.Now().Add(-time.Minute).Format(time.RFC3339),
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"])
 	assert.Contains(t, resp["message"], "not found")
 }
 
-func TestWebSocket_RecordEvent_WrongRole(t *testing.T) {
+func TestSDKRPC_RecordEvent_WrongRole(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsRecordRulebook(t, user, true)
+	rulebookName := rpcRecordRulebook(t, user, true)
 
 	// actor1 starts thread
-	conn1 := wsConnectAndAuth(t, user.ApiKey)
-	enginetest.SendWSJSON(t, conn1, map[string]interface{}{
+	client := grpcConnectAndAuth(t, user.ApiKey)
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSWithTimeout(t, conn1, 5*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 
 	// Record stepA correctly first
-	enginetest.SendWSJSON(t, conn1, map[string]interface{}{
+	stepAResp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"status":     "success",
 		"stepName":   "stepA",
 		"type":       "managed",
-		"actor":      "actor1",
 		"startedAt":  time.Now().Add(-time.Minute).Format(time.RFC3339),
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-	requireWSValidation(t, threadID, enginetest.ReadWSWithTimeout(t, conn1, 5*time.Second), "passed", "success", "")
+	requireRPCValidation(t, threadID, stepAResp, "passed", "success", "")
 
 	// actor1 tries to record stepB which belongs to actor2
-	enginetest.SendWSJSON(t, conn1, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"status":     "success",
 		"stepName":   "stepB",
 		"type":       "managed",
-		"actor":      "actor1",
 		"startedAt":  time.Now().Add(-time.Minute).Format(time.RFC3339),
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn1, 5*time.Second)
-	requireWSValidation(t, threadID, resp, "violated", "violated", "Wrong actor")
+	requireRPCValidation(t, threadID, resp, "violated", "violated", "Wrong actor")
 }
 
-func TestWebSocket_RecordEvent_DuplicateStep(t *testing.T) {
+func TestSDKRPC_RecordEvent_DuplicateStep(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsRecordRulebook(t, user, false)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	rulebookName := rpcRecordRulebook(t, user, false)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 
-	recordStepA := map[string]interface{}{
+	recordStepA := map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"status":     "success",
 		"stepName":   "stepA",
 		"type":       "managed",
-		"actor":      "actor1",
 		"startedAt":  time.Now().Add(-time.Minute).Format(time.RFC3339),
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	}
 
-	enginetest.SendWSJSON(t, conn, recordStepA)
-	firstResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
+	firstResp := client.Call(t, recordStepA)
 	require.Equal(t, "success", firstResp["status"])
 
 	// Record the same step again
-	enginetest.SendWSJSON(t, conn, recordStepA)
-	dupResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
+	dupResp := client.Call(t, recordStepA)
 	assert.Equal(t, "error", dupResp["status"],
 		"duplicate step recording must be rejected")
 	assert.NotEmpty(t, dupResp["message"])
 }
 
-func TestWebSocket_InviteParty_OwnerAccess(t *testing.T) {
+func TestSDKRPC_InviteParty_OwnerAccess(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsRecordRulebook(t, user, false)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	rulebookName := rpcRecordRulebook(t, user, false)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":      "inviteParty",
 		"threadId":    threadID,
 		"role":        "reviewer",
 		"accessLevel": "owner",
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"],
 		"an invitation cannot grant owner access")
 	assert.NotEmpty(t, resp["message"])
 }
 
-func TestWebSocket_JoinThread_NonexistentThread(t *testing.T) {
+func TestSDKRPC_JoinThread_NonexistentThread(t *testing.T) {
 	user := setupTestUser(t)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":      "joinThread",
 		"threadId":    uuid.NewString(),
 		"threadToken": "fake_token",
 		"role":        "actor2",
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"])
 	assert.NotEmpty(t, resp["message"])
 }
 
-func TestWebSocket_JoinThread_InvalidToken(t *testing.T) {
+func TestSDKRPC_JoinThread_InvalidToken(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsRecordRulebook(t, user, false)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	rulebookName := rpcRecordRulebook(t, user, false)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":      "joinThread",
 		"threadId":    threadID,
 		"threadToken": "invalid_token_" + uuid.NewString(),
 		"role":        "actor2",
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"])
 	assert.NotEmpty(t, resp["message"])
 }
 
-func TestWebSocket_ThreadEnd_MissingThreadID(t *testing.T) {
+func TestSDKRPC_ThreadEnd_MissingThreadID(t *testing.T) {
 	user := setupTestUser(t)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action": "threadEnd",
 		"status": "cancelled",
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"])
 	assert.Contains(t, resp["message"], "Thread ID is required")
 }
 
-func TestWebSocket_ThreadEnd_InvalidStatus(t *testing.T) {
+func TestSDKRPC_ThreadEnd_InvalidStatus(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsRecordRulebook(t, user, false)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	rulebookName := rpcRecordRulebook(t, user, false)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":   "threadEnd",
 		"threadId": threadID,
 		"status":   "invalid_status",
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"])
 	assert.Contains(t, resp["message"], "Status must be 'cancelled' or 'completed'")
 }
 
-func TestWebSocket_ThreadEnd_AlreadyEnded(t *testing.T) {
+func TestSDKRPC_ThreadEnd_AlreadyEnded(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsRecordRulebook(t, user, false)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	rulebookName := rpcRecordRulebook(t, user, false)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 
-	endMsg := map[string]interface{}{
+	endMsg := map[string]any{
 		"action":   "threadEnd",
 		"threadId": threadID,
 		"status":   "cancelled",
 	}
 
-	enginetest.SendWSJSON(t, conn, endMsg)
-	firstResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
+	firstResp := client.Call(t, endMsg)
 	require.Equal(t, "success", firstResp["status"])
 
 	// End the same thread again
-	enginetest.SendWSJSON(t, conn, endMsg)
-	secondResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	t.Logf("secondResp %s", secondResp)
+	secondResp := client.Call(t, endMsg)
+	t.Logf("secondResp %v", secondResp)
 	assert.Equal(t, "error", secondResp["status"],
 		"ending an already-ended thread must be rejected")
 	assert.NotEmpty(t, secondResp["message"])
 }
 
-func TestWebSocket_Subscribe_InvalidFormat(t *testing.T) {
+func TestSDKRPC_Subscribe_InvalidFormat(t *testing.T) {
 	user := setupTestUser(t)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
 	for _, badStep := range []string{"@@", "@", "rulebook@", "@step"} {
-		enginetest.SendWSJSON(t, conn, map[string]interface{}{
+		resp := client.Call(t, map[string]any{
 			"action":   "subscribe",
 			"stepName": badStep,
 		})
-		resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 		assert.Equal(t, "error", resp["status"],
 			"invalid subscribe format %q should return error", badStep)
 		assert.Contains(t, resp["message"], "Invalid format",
@@ -517,73 +480,69 @@ func TestWebSocket_Subscribe_InvalidFormat(t *testing.T) {
 	}
 }
 
-func TestWebSocket_Unsubscribe_MissingStepName(t *testing.T) {
+func TestSDKRPC_Unsubscribe_MissingStepName(t *testing.T) {
 	user := setupTestUser(t)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":   "unsubscribe",
 		"stepName": "",
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"])
 	assert.Contains(t, resp["message"], "Step name is required")
 }
 
-func TestWebSocket_CloseConnection(t *testing.T) {
+func TestSDKRPC_CloseConnection(t *testing.T) {
 	user := setupTestUser(t)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action": "closeConnection",
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "success", resp["status"])
 	assert.Equal(t, "closeConnection", resp["action"])
 	assert.Contains(t, resp["message"], "closed")
 
-	conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-	_, _, err := conn.ReadMessage()
-	assert.Error(t, err, "connection should be closed after closeConnection action")
+	_, err := client.CallRaw(t.Context(), map[string]any{
+		"action": "heartbeat",
+	})
+	require.Error(t, err, "session should be invalidated after closeConnection")
+	assert.Equal(t, codes.Unauthenticated, status.Code(err))
 }
 
-func TestWebSocket_ThreadTimeout_NotificationReceived(t *testing.T) {
+func TestSDKRPC_ThreadTimeout_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsTimeoutRulebook(t, user, "2s")
+	rulebookName := rpcTimeoutRulebook(t, user, "2s")
 
-	conn := wsConnectAndAuth(t, user.ApiKey)
-	defer conn.Close()
+	client := grpcConnectAndAuth(t, user.ApiKey)
+	client.OpenWatch(t)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	subResp := client.Call(t, map[string]any{
 		"action":     "subscribe",
 		"stepName":   "global",
-		"eventTypes": []interface{}{"rule.violated.timeout"},
+		"eventTypes": []string{"rule.violated.timeout"},
 	})
-	subResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", subResp["status"], "subscribe should succeed")
 
 	// Allow consumer filter update to propagate. This is sensitive when running
 	// the full suite and the timeout event can fire before the subscription is active.
 	time.Sleep(4 * time.Second)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 	require.NotEmpty(t, threadID)
 
-	notification := enginetest.ReadWSUntil(t, conn, 30*time.Second, func(msg map[string]interface{}) bool {
+	notification := client.ReadPushUntil(t, 30*time.Second, func(msg map[string]any) bool {
 		if msg["action"] != "notification" {
 			return false
 		}
-		payload, ok := msg["notification"].(map[string]interface{})
+		payload, ok := msg["notification"].(map[string]any)
 		if !ok {
 			return false
 		}
@@ -595,7 +554,7 @@ func TestWebSocket_ThreadTimeout_NotificationReceived(t *testing.T) {
 	assert.Equal(t, "notification", notification["action"], "action should be 'notification'")
 	assert.NotEmpty(t, notification["ackToken"], "ackToken should be present")
 
-	notifPayload, ok := notification["notification"].(map[string]interface{})
+	notifPayload, ok := notification["notification"].(map[string]any)
 	require.True(t, ok, "notification payload should be a map")
 
 	assert.Equal(t, threadID, notifPayload["threadId"], "notification should be for the correct thread")
@@ -607,85 +566,76 @@ func TestWebSocket_ThreadTimeout_NotificationReceived(t *testing.T) {
 	assert.Equal(t, "violated", notifPayload["status"], "status should be 'violated'")
 	assert.Contains(t, notifPayload["message"], "max_duration", "message should mention max_duration")
 
-	details, ok := notifPayload["details"].(map[string]interface{})
+	details, ok := notifPayload["details"].(map[string]any)
 	require.True(t, ok, "details should be a map")
 	assert.Equal(t, "max_duration", details["timeout_type"], "timeout_type should be 'max_duration'")
 	assert.NotEmpty(t, details["timeout"], "timeout value should be present")
 
 	ackToken, _ := notification["ackToken"].(string)
 	if ackToken != "" {
-		enginetest.SendWSJSON(t, conn, map[string]interface{}{
+		ackResp := client.Call(t, map[string]any{
 			"action":   "ack_notification",
 			"ackToken": ackToken,
 		})
-		ackResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 		assert.Equal(t, "success", ackResp["status"], "ack should succeed")
 	}
 }
 
-func TestWebSocket_RecordEvent_AfterThreadEnded(t *testing.T) {
+func TestSDKRPC_RecordEvent_AfterThreadEnded(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsRecordRulebook(t, user, false)
-	conn := wsConnectAndAuth(t, user.ApiKey)
-	defer conn.Close()
+	rulebookName := rpcRecordRulebook(t, user, false)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 
 	// Record stepA — non-terminal, should succeed.
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	stepAResp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"status":     "success",
 		"stepName":   "stepA",
 		"type":       "managed",
-		"actor":      "actor1",
 		"startedAt":  time.Now().Add(-time.Minute).Format(time.RFC3339),
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-	stepAResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	requireWSValidation(t, threadID, stepAResp, "passed", "success", "")
+	requireRPCValidation(t, threadID, stepAResp, "passed", "success", "")
 
 	// Record stepB — the terminal step, should succeed and auto-complete the thread.
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	stepBResp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"status":     "success",
 		"stepName":   "stepB",
 		"type":       "managed",
-		"actor":      "actor1",
 		"startedAt":  time.Now().Add(-time.Minute).Format(time.RFC3339),
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-	stepBResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	requireWSValidation(t, threadID, stepBResp, "passed", "success", "")
+	requireRPCValidation(t, threadID, stepBResp, "passed", "success", "")
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		var status string
-		require.NoError(c, env.Postgres.Pool.QueryRow(t.Context(), "SELECT status FROM threads WHERE id=$1", threadID).Scan(&status))
-		require.Equal(c, "completed", status)
+		var threadStatus string
+		require.NoError(c, env.Postgres.Pool.QueryRow(t.Context(), "SELECT status FROM threads WHERE id=$1", threadID).Scan(&threadStatus))
+		require.Equal(c, "completed", threadStatus)
 	}, 5*time.Second, 20*time.Millisecond)
 
 	// Attempt to record stepB again on a now-completed thread — must be rejected.
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"status":     "success",
 		"stepName":   "stepB",
 		"type":       "managed",
-		"actor":      "actor1",
 		"startedAt":  time.Now().Add(-time.Minute).Format(time.RFC3339),
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	t.Logf("resp %v", resp)
 	assert.Equal(t, "error", resp["status"], "recording a step after thread is ended must be rejected")
 	assert.NotEmpty(t, resp["message"])

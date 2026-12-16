@@ -48,7 +48,7 @@ for an explicit pass. To run it locally, set `THREADIFY_E2E_BINARY` and
 `go test -v ./e2e/... -run '^TestFusedIntegrationEndToEnd$' -count=1` from
 `threadify-go/tests`.
 
-WebSocket event receipts precede asynchronous rulebook validation. The E2E waits
+gRPC event receipts precede asynchronous rulebook validation. The E2E waits
 for validated step persistence before advancing a dependent rulebook step.
 
 The `engine/` integration suite below exercises the in-process application with
@@ -111,7 +111,7 @@ internal/
 │   └── client_queue_test.go  # Tests for client queue
 └── handlers/
     ├── rulebooks.go
-    └── websocket.go
+    └── sdk_rpc.go
 ```
 
 ## Test Coverage
@@ -125,7 +125,7 @@ internal/
    - Tests invalid tokens
 
 2. **`internal/services/thread_test.go`**
-   - Tests WebSocket connection handling
+   - Tests gRPC SDK connection handling
    - Tests thread lifecycle (connect, start, record, close)
    - Tests authentication requirements
    - Tests error handling
@@ -247,7 +247,7 @@ go test -race ./...
 ## Future Test Additions
 
 - [ ] Rulebook service integration tests
-- [ ] WebSocket handler tests
+- [ ] gRPC SDK handler tests
 - [ ] Middleware tests (rate limiting, auth)
 - [ ] Database layer tests
 - [ ] End-to-end API tests

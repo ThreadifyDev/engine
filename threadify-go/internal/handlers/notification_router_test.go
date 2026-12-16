@@ -50,8 +50,8 @@ func TestConnectRegistersSessionBeforeInitialSubscription(t *testing.T) {
 		d.NotificationRouter.EXPECT().HandleConnect("initial", testUserID, 10, gomock.Any(), gomock.Any()).Return(nil),
 		d.NotificationRouter.EXPECT().HandleSubscribe("initial", "global", "", []string{"thread.*"}).Return(nil),
 	)
-	h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{MaxInFlightDefault: 10, MaxInFlightMax: 20}, d.Logger)
-	session := &WSSession{sessionID: "initial", conn: &MockWSConnection{}, ctx: context.Background()}
+	h := NewSDKDispatcher(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.SDKConfig{MaxInFlightDefault: 10, MaxInFlightMax: 20}, d.Logger)
+	session := &SDKSession{sessionID: "initial", conn: &MockSDKConnection{}, ctx: context.Background()}
 	msg := map[string]any{"action": ActionConnect, "apiKey": "test-key", "subscribedEvents": []string{"thread.*"}}
 	raw, err := json.Marshal(msg)
 	require.NoError(t, err)

@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -90,7 +89,6 @@ def main():
     target = {"Darwin": "darwin", "Linux": "linux", "Windows": "windows"}[platform.system()]
     arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "AMD64": "amd64"}[platform.machine()]
     wheel = next((ROOT / "runtime/vendor").glob("*.whl"))
-    wheel_hash = hashlib.sha256(wheel.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="threadify-agent-build-") as temporary:
         work = Path(temporary)
         runtime = work / "runtime"
@@ -111,9 +109,8 @@ def main():
             executable = "python/python.exe" if target == "windows" else "python/bin/python3.12"
             python = str(runtime / executable)
             lock = (ROOT / "harnest-runtime.lock").read_text()
-            lock = re.sub(r"harnest @ __HARNEST_RELEASE_WHEEL_URI__ \\\n\s+--hash=sha256:[a-f0-9]+", f"harnest @ {wheel.as_uri()} \\\n    --hash=sha256:{wheel_hash}", lock)
             requirements = work / "requirements.txt"
-            requirements.write_text(lock)
+            requirements.write_text(lock.replace("__HARNEST_RELEASE_WHEEL_URI__", wheel.as_uri()))
             subprocess.run([
                 "uv", "pip", "sync", "--python", python, "--target", str(packages),
                 "--require-hashes", str(requirements),
@@ -123,7 +120,11 @@ def main():
         source = work / "source"
         stage_source(source)
         compiled = work / "compiled"
-        subprocess.run(["harnest", "compile", str(source), "--output", str(compiled), "--python", str(python)], env=env, check=True)
+        # Compile with the installed runtime so no second environment resolves dependencies.
+        subprocess.run([python, "-m", "harnest.cli", "compile", str(source), "--output", str(compiled)],
+                       env=env, check=True)
+        if (compiled / "source/harnest-runtime.lock").read_bytes() != (ROOT / "harnest-runtime.lock").read_bytes():
+            raise RuntimeError("Compiled agent dependencies differ from the packaged runtime lock")
         shutil.copy2(ROOT / "runtime/launch.py", compiled / "launch.py")
         agent = output / f"agent-{target}-{arch}.tar.gz"
         archive(compiled, agent)

@@ -52,7 +52,7 @@ type WaitService interface {
 	HandleWait(context.Context, WaitRequest, string, string) *WaitResult
 }
 
-// AwaitService returns a final decision while the WebSocket remains available.
+// AwaitService returns a final decision while the SDK session remains available.
 type AwaitService interface {
 	AwaitWait(context.Context, WaitRequest, string, string) *WaitResult
 }

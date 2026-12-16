@@ -15,7 +15,7 @@ threadify profile sync ./threadify/profiles/customers.profile.ts
 ```
 
 The Engine retains `/auth/cli/*`, profile management, rulebooks, GraphQL and
-WebSocket endpoints. The CLI owns its Go module, unit tests, native-platform
+gRPC (`threadify.v1.ThreadifyService`) endpoints. The CLI owns its Go module, unit tests, native-platform
 smoke tests, packaging and release CI. It builds without Engine source.
 
 Engine-side compatibility checks accept a separately built client:

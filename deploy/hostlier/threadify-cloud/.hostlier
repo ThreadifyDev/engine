@@ -11,7 +11,7 @@ endpoint:
   route: https://threadify-template.example.invalid
   protocol: http
   streaming: true
-  websocket: true
+  httpVersions: [h1, h2]
 health:
   path: /health
   timeoutSeconds: 120

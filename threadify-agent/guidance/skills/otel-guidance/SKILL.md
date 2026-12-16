@@ -1,17 +1,17 @@
 ---
 name: otel-guidance
-description: "Configure and operate Threadify's standalone OpenTelemetry bridge (threadify-otel) and threadify otel CLI: install, connect OTLP/gRPC or OTLP/HTTP traces and OpenTelemetry Collector, author threadify-otel.yaml capture/stripping/ref policies, mark spans with threadify.* attributes, and pair OTel steps with @threadify/rules rulebooks."
+description: "Configure and operate Threadify's standalone OpenTelemetry bridge (threadify-otel) and its install command: install, connect OTLP/gRPC or OTLP/HTTP traces and OpenTelemetry Collector, author threadify-otel.toml and per-service threadify/otel/*.toml capture/stripping/ref policies, mark spans with threadify.* attributes, and pair OTel steps with @threadify/rules rulebooks."
 ---
 
 # Threadify OpenTelemetry bridge (`threadify-otel`)
 
 Use this skill when the user wants to ingest OpenTelemetry traces into Threadify,
-configure `threadify-otel` or `threadify-otel.yaml`, run `threadify otel` CLI
-commands, mark spans with `threadify.*` attributes, or build `@threadify/rules`
-rulebooks on top of OpenTelemetry spans. Load `references/attributes.md` for the
-full 13-attribute `threadify.*` table, concept mapping, thread correlation and
-completion rules, language snippets (JS/TS, Go, Python), and an annotated
-`threadify-otel.yaml` example.
+configure `threadify-otel`, `threadify-otel.toml`, or per-service files under
+`threadify/otel/*.toml`, run `threadify otel install` / `threadify-otel` commands, mark spans with
+`threadify.*` attributes, or build `@threadify/rules` rulebooks on top of
+OpenTelemetry spans. Load `references/attributes.md` for the full 13-attribute
+`threadify.*` table, concept mapping, thread correlation and completion rules,
+language snippets (JS/TS, Go, Python), and annotated TOML examples.
 
 ## Architecture
 
@@ -26,38 +26,46 @@ completion rules, language snippets (JS/TS, Go, Python), and an annotated
     `GET /healthz`)
   - **Loopback Admin API**: `127.0.0.1:4319` (`GET /status`, `GET /operations`)
 - `threadify-otel` enforces **default-deny** span capture and local PII/secret
-  stripping (`strip_attributes`) via `threadify-otel.yaml` before anything leaves
-  your network, then forwards only matched workflow steps over WebSocket
-  (`/threads`) to the Threadify Engine with deterministic idempotency keys
-  (`otel:<trace_id>:<span_id>`).
+  stripping (`strip_attributes`) via TOML config (`threadify-otel.toml` and
+  optional per-service `threadify/otel/*.toml` / `include` files) before anything
+  leaves your network, then forwards only matched workflow steps over gRPC
+  (`threadify.v1.ThreadifyService`) to the Threadify Engine with deterministic
+  idempotency keys (`otel:<trace_id>:<span_id>`).
 
-## CLI commands (`threadify otel` and standalone `threadify-otel`)
+## Commands (`threadify otel install`, then the standalone `threadify-otel` binary)
 
 ```sh
 # 1. Install the standalone threadify-otel binary (SHA-256 verified, default ~/.local/bin)
 threadify otel install [--version VERSION] [--bin-dir DIR]
 
-# 2. Generate a starter threadify-otel.yaml
-threadify otel init [--file threadify-otel.yaml] [--force]
+# 2. Generate a starter threadify-otel.toml (includes threadify/otel/*.toml)
+threadify-otel init [--file threadify-otel.toml] [--force]
 
-# 3. Validate YAML syntax, rows, and advanced patterns offline
-threadify otel validate [--config threadify-otel.yaml] [--json]
+# 2b. Optional: scaffold a service-scoped TOML file in threadify/otel/<service>.toml
+threadify-otel init [SERVICE] [--service NAME] [--dir threadify/otel] [--file PATH] [--force]
+
+# 3. Validate TOML syntax, includes, rows, and advanced patterns offline
+threadify-otel validate [--config PATH] [--json]
 
 # 4. Start receiving OTLP/gRPC (:4317) and OTLP/HTTP (:4318)
-threadify otel start [--config threadify-otel.yaml] [--grpc-addr :4317] [--http-addr :4318] [--admin-addr 127.0.0.1:4319] [--api-url URL] [--key KEY]
+threadify-otel start [--config PATH] [--grpc-addr :4317] [--http-addr :4318] [--admin-addr 127.0.0.1:4319] [--api-url URL] [--key KEY]
 
 # 5. Inspect observed (service, operation) pairs, span counts, ticked state, and seen attribute NAMES (never values)
-threadify otel operations [--admin-url http://127.0.0.1:4319] [--json]
+threadify-otel operations [--admin-url http://127.0.0.1:4319] [--json]
 
-# 6. Check bridge health, Engine WebSocket connectivity, and span counters
-threadify otel status [--admin-url http://127.0.0.1:4319] [--json]
+# 6. Check bridge health, Engine gRPC connectivity, and span counters
+threadify-otel status [--admin-url http://127.0.0.1:4319] [--json]
 ```
 
-- On containers or servers without `threadify`, invoke the standalone binary
-  directly: `threadify-otel start|init|validate|operations|status|version`
-  (`--engine-url` is accepted as an alias for `--api-url`).
-- Send `SIGHUP` (`kill -HUP <pid>`) to hot-reload `threadify-otel.yaml` without
-  dropping active listeners or connections.
+- When `--config` is omitted, `threadify-otel` loads `threadify-otel.toml` (and
+  its `include` globs/paths) if present, or falls back to scanning `threadify/otel/`.
+  Pass `--config PATH` to target a specific file or directory (`--config threadify/otel`).
+- `threadify otel install` is the only `threadify` subcommand for the bridge; init,
+  validate, start, operations, status and version are all `threadify-otel <cmd>`
+  (`--engine-url` is accepted as an alias for `--api-url`). The binary also runs on
+  machines without `threadify`.
+- Send `SIGHUP` (`kill -HUP <pid>`) to hot-reload `threadify-otel.toml` and all
+  included/folder TOML files without dropping active listeners or connections.
 
 ## Credential precedence
 
@@ -65,7 +73,7 @@ threadify otel status [--admin-url http://127.0.0.1:4319] [--json]
 
 1. CLI flags (`--api-url` / `--engine-url`, `--key`)
 2. Environment variables (`THREADIFY_API_URL` > `THREADIFY_ENGINE_URL`, and `THREADIFY_API_KEY`)
-3. `threadify-otel.yaml` (`engine_url`, `api_key` — **never commit `api_key` secrets to YAML**; prefer env vars or `threadify login`)
+3. `threadify-otel.toml` (`engine_url`, `api_key` — **never commit `api_key` secrets to TOML**; prefer env vars or `threadify login`)
 4. `~/.config/threadify/cli.yaml` (created by `threadify login`; its `api_key` is reused when its `engine_url` matches the resolved Engine URL)
 
 The API key only needs `thread.write` permission. Never request or expose API keys.
@@ -103,55 +111,85 @@ service:
       exporters: [otlp/threadify]
 ```
 
-## Verified `threadify-otel.yaml` schema
+## Verified `threadify-otel.toml` schema (TOML only)
 
-Always use the exact top-level YAML keys supported by `threadify-otel` — never
-invent outdated `capture:`, `policy:`, or nested `engine:` blocks:
+Always use TOML (YAML config files are rejected) and put top-level scalar/array
+keys (`engine_url`, `include`, `use_workflow_run_id`, `strip_attributes`) **before**
+the first `[table]` header. Quote dotted attribute keys under `[refs]` so TOML
+treats them as flat keys instead of nested tables:
 
-```yaml
-# engine_url: https://threadify.example.com
+```toml
+# engine_url = "https://threadify.example.com"
 
-listen:
-  grpc: ":4317"
-  http: ":4318"
-  admin: "127.0.0.1:4319"
+# Optional per-service TOML files (paths, directories, or globs relative to this file)
+include = ["threadify/otel/*.toml"]
 
 # Default true: fall back to workflow.run_id ("workflow:<id>") when no explicit thread key is set
-use_workflow_run_id: true
+use_workflow_run_id = true
 
 # Attribute keys stripped locally (case-insensitive) before forwarding or tallying
-strip_attributes:
-  - http.request.header.authorization
-  - http.request.header.cookie
-  - db.statement
+strip_attributes = [
+  "http.request.header.authorization",
+  "http.request.header.cookie",
+  "db.statement",
+]
 
-# Global span attribute -> Threadify entity ref mappings (span_attr: ref_key)
-refs:
-  customer.id: customer_id
+[listen]
+grpc = ":4317"
+http = ":4318"
+admin = "127.0.0.1:4319"
+
+# Global span attribute -> Threadify entity ref mappings (quote dotted keys!)
+[refs]
+"customer.id" = "customer_id"
 
 # Explicit per-(service, operation) capture rules (unique by service + operation)
-rows:
-  - service: payments
-    operation: POST /refunds
-    ticked: true
-    step_name: issue_refund
-    thread_key_attribute: order.id
-    rulebook: refund_review
+[[rows]]
+service = "payments"
+operation = "POST /refunds"
+ticked = true
+step_name = "issue_refund"
+thread_key_attribute = "order.id"
+rulebook = "refund_review"
 
 # Optional operation-name patterns (exact, single trailing *, or regex:<expr>; exclude wins)
-advanced:
-  include: []
-  exclude:
-    - "GET /health*"
+[advanced]
+include = []
+exclude = ["GET /health*"]
+```
+
+### Per-service TOML files (`threadify/otel/<service>.toml` or `include`)
+
+```toml
+# Optional file-level service: inherited by every [[rows]] entry in this file.
+# Optional strip_attributes, [refs], and [advanced] apply only to this service.
+service = "payments"
+strip_attributes = ["card.last4"]
+
+[refs]
+"payment.id" = "payment_id"
+
+[[rows]]
+operation = "POST /refunds"
+ticked = true
+step_name = "issue_refund"
+thread_key_attribute = "order.id"
+rulebook = "refund_review"
+
+[advanced]
+include = []
+exclude = ["GET /payments/health*"]
 ```
 
 - `rows[].service` matches `threadify.service` → `service.name` → scope name.
 - `rows[].operation` matches normalized `METHOD /route` (with dynamic IDs/UUIDs
   collapsed to `:id`) or normalized span name.
-- `rows[].ticked: false` explicitly suppresses capture even if the span is marked
+- `rows[].ticked = false` explicitly suppresses capture even if the span is marked
   with `threadify.*` attributes in code.
 - `rows[].thread_key_attribute` strips trailing `.id` or `_id` for the key prefix
   (for example `order.id = 123` becomes `order:123`).
+- Bridge-level fields (`[listen]`, `engine_url`, `api_key`, `use_workflow_run_id`,
+  `include`) are only allowed in the root `threadify-otel.toml`.
 
 ## Important invariants
 
@@ -162,10 +200,10 @@ advanced:
   it runs (`before:` rules), call `can()` / `waitFor()` from a Threadify SDK and
   attach `threadify.invocation_id` to the span.
 - **Default-deny capture precedence:** Spans are dropped locally unless matched by:
-  1. An explicit `rows` entry (`ticked: true` captures; `ticked: false` drops),
+  1. An explicit `[[rows]]` entry (`ticked = true` captures; `ticked = false` drops),
   2. Explicit span-level markers (`threadify.step_name`, `threadify.thread_key`,
      `threadify.thread_id`, `threadify.thread_token`, or `threadify.rulebook`), or
-  3. `advanced.include` (unless matched by `advanced.exclude`).
+  3. Service-scoped or global `[advanced] include` (unless matched by service-scoped or global `[advanced] exclude`).
 - **Stringified context values:** Remaining unstripped span/resource attributes
   are forwarded into `step.context` as strings (`threadify.context.<key>` takes
   precedence). In `@threadify/rules`, coerce numbers and booleans explicitly
@@ -177,19 +215,20 @@ When running in `threadify-cli` against the user's local repository:
 
 1. Inspect the codebase (`repo_list_files`, `repo_search`, `repo_read_file`) for
    existing OpenTelemetry tracers, spans, and config (`startSpan`,
-   `startActiveSpan`, `otel.Tracer`, `opentelemetry`, `threadify-otel.yaml`,
-   OTel Collector YAML, and service/route definitions).
-2. Give exact `threadify otel` setup commands (`install`, `init`, `validate`,
-   `start`, `operations`, `status`) and exporter environment variables or
-   Collector config.
-3. Draft concrete `threadify-otel.yaml` entries (`rows`, `strip_attributes`,
-   `refs`, `advanced`) and/or file-grounded `span.setAttributes(...)` snippets
-   without claiming to edit application source files directly.
+   `startActiveSpan`, `otel.Tracer`, `opentelemetry`, `threadify-otel.toml`,
+   `threadify/otel/*.toml`, OTel Collector YAML, and service/route definitions).
+2. Give exact setup commands (`threadify otel install`, then `threadify-otel init`, `init --service`,
+   `validate`, `start`, `operations`, `status`) and exporter environment variables
+   or Collector config.
+3. Draft concrete `threadify-otel.toml` and/or per-service `threadify/otel/<service>.toml`
+   entries (`rows`, `strip_attributes`, `refs`, `advanced`) and/or file-grounded
+   `span.setAttributes(...)` snippets without claiming to edit application source
+   files directly.
 4. When the user also wants rules, load `rulebook-design` as needed, validate the
    TypeScript draft with `test_rulebook_draft`, and propose a matching
    `@threadify/rules` `.rulebook.ts` via `propose_rulebook` using the exact
    `step_name`s, `refs`, and `step.context` keys emitted by their OTel setup.
 
 Load `references/attributes.md` whenever you need the exact `threadify.*` span
-attribute definitions, correlation/completion rules, language snippets, or a
-full annotated `threadify-otel.yaml` example.
+attribute definitions, correlation/completion rules, language snippets, or full
+annotated `threadify-otel.toml` and per-service TOML examples.

@@ -1,6 +1,6 @@
 # Customer support agent with Threadify telemetry
 
-This Harnest 0.18 agent serves the fictional Northstar Shop. Four business tools read customers/orders and create/list tickets in a persistent SQLite database. Threadify is an OTLP telemetry destination, not a model tool. A separate [analyst agent](../threadify-analyst-agent/README.md) reads the recorded activity through GraphQL.
+This Harnest 0.3.1 agent serves the fictional Northstar Shop. Four business tools read customers/orders and create/list tickets in a persistent SQLite database. Threadify is an OTLP telemetry destination, not a model tool. A separate [analyst agent](../threadify-analyst-agent/README.md) reads the recorded activity through GraphQL.
 
 ```text
 Browser -> support agent -> customer/order/ticket tools -> SQLite
@@ -20,14 +20,18 @@ From the repository root, start both playgrounds:
 python3 examples/start_support_demo.py
 ```
 
-These examples require Harnest 0.18's `OllamaModel` API. If your global CLI has been upgraded, set `HARNEST_PYTHON` to a Python executable in an existing Harnest 0.18 environment before running the launcher or tests.
+Use the Harnest 0.3.1 CLI and its matching managed runtime for both agents.
 
 - Support chat: http://127.0.0.1:8120/
 - Analyst chat: http://127.0.0.1:8121/
 
 The launchers load separate keys from `.threadify-local/support-credentials.json` and `.threadify-local/analyst-credentials.json`, falling back to `credentials.json` when absent. `THREADIFY_CREDENTIALS_FILE` overrides either path. Each file contains `engine_url` and `api_key`. On a Registry-licensed engine, create both service accounts under the engine's bound company: `standard_service` for support and `reader` for the analyst. The Registry license stays in the engine configuration; agents use engine API keys. Keys are never printed.
 
-Model configuration comes from the existing `OLLAMA_BASE_URL`, `OLLAMA_API_KEY`, and `OLLAMA_MODEL` or `OLLAMA_ANSWER_MODEL` environment. With the current Ollama cloud configuration, sending a chat invokes that cloud model. Starting the servers sends no model prompt.
+The launchers use Ollama’s OpenAI-compatible endpoint. They append `/v1` to
+`OLLAMA_BASE_URL` if needed (default `http://127.0.0.1:11434/v1`) and use only
+`OLLAMA_API_KEY` for model authentication. Set `OLLAMA_MODEL` or
+`OLLAMA_ANSWER_MODEL` to choose a model. The default `qwen3.5:cloud` sends
+chat to Ollama Cloud. Starting the servers sends no model prompt.
 
 Try support: **“I'm Alex, alex@example.test. Check order ORD-1001 and create a support ticket if it is delayed.”**
 

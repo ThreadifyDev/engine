@@ -1,6 +1,6 @@
 # Threadify Agent
 
-The workspace assistant uses the pinned Harnest 2.9.0 release in
+The workspace assistant uses the pinned Harnest 0.3.1+threadify.1 build in
 [`runtime/vendor`](runtime/vendor/README.md), managed ADK, and the Engine YAML
 model gateway configuration. The docked sidebar streams responses and executes typed
 `client_tool` requests while users continue working in the page.
@@ -201,35 +201,34 @@ For deployments using externally issued JWTs, explicitly set
 `THREADIFY_JWKS_AUDIENCE`, and `THREADIFY_JWKS_ISSUER`. Browser sessions require
 `engine` mode; there is no fallback from failed Engine verification to JWKS.
 
-Use Go 1.25 or later and Harnest 2.9.0 built with the
+Use Go 1.25 or later and the Harnest 0.3.1+threadify.1 CLI built with the
 [pinned wheel](runtime/vendor/README.md). Run from the repository root.
-On Windows, use `Scripts/python.exe` in place of `bin/python`.
+Harnest restarted versioning at 0.3.1 after 2.9.0. Install the matching CLI
+and runtime together. On Windows, use `Scripts/python.exe` in place of `bin/python`.
 
 ```bash
+harnest env sync threadify-agent --profile runtime --frozen
 harnest env sync threadify-agent --profile development --frozen
 python_bin=threadify-agent/.harnest/environments/eval/bin/python
 "$python_bin" threadify-agent/runtime/build.py --tools-only
 go test -C threadify-agent/native ./...
-harnest test threadify-agent --smoke --python "$python_bin"
+harnest test threadify-agent --smoke
 harnest compile threadify-agent --output /tmp/threadify-agent-compiled
 harnest serve threadify-agent --port 8090 --reload
 ```
 
-Refresh the project lock and both Harnest profiles after changing dependencies.
+After changing dependencies, refresh both Harnest profiles. The project enables
+uv’s universal resolution so each lock includes platform-specific dependencies
+such as Windows’ `colorama`.
 
 ```bash
-uv lock --project threadify-agent
 harnest env sync threadify-agent --profile runtime
 harnest env sync threadify-agent --profile development
-python threadify-agent/runtime/lock.py
 ```
 
-The final command preserves existing versions and Harnest input fingerprints,
-adding hashes for platform-specific dependencies such as Windows' `colorama`.
-
-The [Go program](native/) implements all 16 server tools, process specialists,
+The [Go program](native/) implements the 10 server tools,
 authentication and gateway configuration. Python binds Harnest to the model,
-caller credentials, private sessions, skills and seven browser actions. Rerun
+caller credentials, private sessions, skills and 14 client tools. Rerun
 `--tools-only` after editing Go code or [agent guidance](guidance/). Harnest loads the program from
 `bin/threadify-tools.exe` on each platform. The suffix lets the same config
 work on Windows. Each build uses the target's native executable format.
@@ -241,9 +240,10 @@ an explicit instruction. Keep that file as a placeholder. The runtime reads
 each selected skill in memory. Anyone with the binary can recover the text.
 
 `harnest test --smoke` runs the unit and authentication smoke suites against
-the compiled application. Harnest 2.9.0 exposes the Python browser tools and
-compiled Go tools together through the `tools` fixture. Passing `--python`
-uses the frozen development environment.
+the compiled application. Harnest 0.3.1 exposes the Python browser tools and
+compiled Go tools together through the `tools` fixture. The release CLI reuses
+the environments prepared by the frozen syncs above. Offline evaluations
+belong in [tests/evals](tests/evals/).
 
 The server listens on port 8090. Sign into Threadify and open **Ask Agent**. Try
 “List my rulebooks” or “Help me create a TypeScript rulebook for a refund workflow.”
@@ -251,7 +251,8 @@ The frontend requires no provider key or separate agent login.
 
 ## Build the bundled artifact and native runtime
 
-Build on the target OS and architecture with Go, `uv` and the pinned Harnest CLI on `PATH`.
+Build on the target OS and architecture with Go and `uv` on `PATH`.
+The builder runs the compiler from the same pinned wheel as the packaged runtime.
 Linux builds use `strip` from binutils. macOS builds use `lipo` from the Xcode command line tools.
 
 ```bash
@@ -300,11 +301,16 @@ manifest as a release.
 
 ## Sessions and cancellation
 
-Sessions and execution state share a MemoryStore by default. Set
-`HARNEST_DATABASE_URL` for durable storage. Finish pending runs before
-upgrading from 2.5. Harnest changed its durability store in 2.7 and does
-not migrate in-flight executions. Use one Harnest process or session affinity
-so pending client-tool requests return to the process that started them.
+Sessions and execution state share a Harnest MemoryStore by default. Set
+`HARNEST_DATABASE_URL` to use PostgresStore. Use one Harnest process or session
+affinity so pending client-tool requests return to the process that started them.
+
+Threadify hides ephemeral CLI sessions from the browser and expires them after
+30 minutes of inactivity by default (`THREADIFY_CLI_SESSION_TTL_SECONDS`).
+The pinned Harnest runtime cancels local work when deleting a session and
+removes its checkpoints, waits, journals, streamed events and A2A tasks.
+It also coordinates mixed client and server calls before the request ends
+and binds specialist credentials to each child’s own session.
 
 Closing the sidebar preserves the conversation and lets the turn continue.
 **Stop** aborts the browser request and prevents subsequent frontend actions; the
@@ -322,17 +328,15 @@ boundaries and selected identity output.
 
 Agent unit tests cover discovery, credential audiences, identity verification, and
 read-tool inputs. Authentication smoke tests run the compiled Harnest HTTP app with
-synthetic Engine identity responses and an isolated SDK websocket, verifying tenant
+synthetic Engine identity responses and a local loopback HTTP fixture, verifying tenant
 separation and revoked sessions without calling a model or a live Engine.
 
 Live browser verification on 2026-09-22 passed with `ollama_chat/qwen3.5:cloud`:
 rulebook listing/source, profile type/entity listing and profile reads,
 frontend navigation, page context, and opening a rulebook draft.
-The draft was left unsaved. Harnest 0.20's media walker rejects array-valued JSON
-Schema `type` fields; affected tool results use lossless JSON text in `data_json`
-to preserve the data without changing the managed runtime.
+The draft was left unsaved.
 
 The client-tool-to-server-query regression was also verified live: navigate to a
 thread, read page context, then fetch and summarize its authenticated thread data.
-Current builds pin Harnest 2.9.0 and Threadify SDK 0.7.0. Use the development
+Current builds pin Harnest 0.3.1+threadify.1 and Threadify SDK 0.7.0. Use the development
 environment and test commands above to exercise these versions together.

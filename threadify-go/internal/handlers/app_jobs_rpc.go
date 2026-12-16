@@ -10,14 +10,14 @@ import (
 	"github.com/threadify/engine/internal/service"
 )
 
-// SetJobService attaches JobService to WebSocketHandler for app job worker messages.
-func (h *WebSocketHandler) SetJobService(js *service.JobService) {
+// SetJobService attaches JobService to SDKDispatcher for app job worker messages.
+func (h *SDKDispatcher) SetJobService(js *service.JobService) {
 	if h != nil {
 		h.jobService = js
 	}
 }
 
-func (h *WebSocketHandler) checkAppJobSession(action string, session *WSSession) (companyID, teamID, serviceName string, errResp interface{}) {
+func (h *SDKDispatcher) checkAppJobSession(action string, session *SDKSession) (companyID, teamID, serviceName string, errResp interface{}) {
 	if h.jobService == nil {
 		return "", "", "", h.newErrorResponse(action, "Jobs service unavailable", "")
 	}
@@ -38,7 +38,7 @@ func (h *WebSocketHandler) checkAppJobSession(action string, session *WSSession)
 	return companyID, teamID, serviceName, nil
 }
 
-func (h *WebSocketHandler) handleRegisterJobs(ctx context.Context, session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleRegisterJobs(ctx context.Context, session *SDKSession, msgBytes []byte) interface{} {
 	companyID, teamID, sessService, errResp := h.checkAppJobSession(ActionRegisterJobs, session)
 	if errResp != nil {
 		return errResp
@@ -79,7 +79,7 @@ func (h *WebSocketHandler) handleRegisterJobs(ctx context.Context, session *WSSe
 	}
 }
 
-func (h *WebSocketHandler) handleJobHeartbeat(ctx context.Context, session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleJobHeartbeat(ctx context.Context, session *SDKSession, msgBytes []byte) interface{} {
 	companyID, teamID, _, errResp := h.checkAppJobSession(ActionJobHeartbeat, session)
 	if errResp != nil {
 		return errResp
@@ -111,7 +111,7 @@ func (h *WebSocketHandler) handleJobHeartbeat(ctx context.Context, session *WSSe
 	}
 }
 
-func (h *WebSocketHandler) handleJobStepLoad(ctx context.Context, session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleJobStepLoad(ctx context.Context, session *SDKSession, msgBytes []byte) interface{} {
 	companyID, teamID, _, errResp := h.checkAppJobSession(ActionJobStepLoad, session)
 	if errResp != nil {
 		return errResp
@@ -155,7 +155,7 @@ func (h *WebSocketHandler) handleJobStepLoad(ctx context.Context, session *WSSes
 	return resp
 }
 
-func (h *WebSocketHandler) handleJobStepSave(ctx context.Context, session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleJobStepSave(ctx context.Context, session *SDKSession, msgBytes []byte) interface{} {
 	companyID, teamID, _, errResp := h.checkAppJobSession(ActionJobStepSave, session)
 	if errResp != nil {
 		return errResp
@@ -205,7 +205,7 @@ func (h *WebSocketHandler) handleJobStepSave(ctx context.Context, session *WSSes
 	}
 }
 
-func (h *WebSocketHandler) handleJobComplete(ctx context.Context, session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleJobComplete(ctx context.Context, session *SDKSession, msgBytes []byte) interface{} {
 	companyID, teamID, _, errResp := h.checkAppJobSession(ActionJobComplete, session)
 	if errResp != nil {
 		return errResp
@@ -238,7 +238,7 @@ func (h *WebSocketHandler) handleJobComplete(ctx context.Context, session *WSSes
 	}
 }
 
-func (h *WebSocketHandler) handleJobFail(ctx context.Context, session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleJobFail(ctx context.Context, session *SDKSession, msgBytes []byte) interface{} {
 	companyID, teamID, _, errResp := h.checkAppJobSession(ActionJobFail, session)
 	if errResp != nil {
 		return errResp
@@ -276,7 +276,7 @@ func (h *WebSocketHandler) handleJobFail(ctx context.Context, session *WSSession
 	}
 }
 
-func (h *WebSocketHandler) handleJobRelease(ctx context.Context, session *WSSession, msgBytes []byte) interface{} {
+func (h *SDKDispatcher) handleJobRelease(ctx context.Context, session *SDKSession, msgBytes []byte) interface{} {
 	companyID, teamID, _, errResp := h.checkAppJobSession(ActionJobRelease, session)
 	if errResp != nil {
 		return errResp

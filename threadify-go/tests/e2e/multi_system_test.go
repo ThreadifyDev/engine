@@ -13,20 +13,19 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/threadify/engine/tests/internal/enginetest"
 	"threadify-go/shared/teams"
 )
 
-// Two independent service identities and WebSocket connections contribute through
+// Two independent service identities and gRPC connections contribute through
 // the public engine protocol. PostgreSQL is used only to seed identities and
 // assert durable results; joins, threads and events use engine APIs.
 func TestStandaloneMultiSystemJoin(t *testing.T) {
@@ -108,36 +107,19 @@ func runMultiSystemJoin(t *testing.T) {
 		require.Empty(t, result["errors"], string(data))
 		return result
 	}
-	exchange := func(ws *websocket.Conn, payload map[string]any) (map[string]any, error) {
-		if err := ws.WriteJSON(payload); err != nil {
-			return nil, err
-		}
-		ws.SetReadDeadline(time.Now().Add(15 * time.Second))
-		for {
-			var reply map[string]any
-			if err := ws.ReadJSON(&reply); err != nil {
-				return nil, err
-			}
-			if reply["action"] == payload["action"] {
-				return reply, nil
-			}
-		}
+	exchange := func(rpc *enginetest.GRPCClient, payload map[string]any) (map[string]any, error) {
+		return rpc.CallRaw(ctx, payload)
 	}
-	send := func(t *testing.T, ws *websocket.Conn, payload map[string]any) map[string]any {
+	send := func(t *testing.T, rpc *enginetest.GRPCClient, payload map[string]any) map[string]any {
 		t.Helper()
-		reply, err := exchange(ws, payload)
-		require.NoError(t, err)
-		return reply
+		return rpc.Call(t, payload)
 	}
-	connect := func(t *testing.T, s system) *websocket.Conn {
+	connect := func(t *testing.T, s system) *enginetest.GRPCClient {
 		t.Helper()
-		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(base, "http://", "ws://", 1)+"/threads", nil)
-		require.NoError(t, err)
-		t.Cleanup(func() { ws.Close() })
-		reply := send(t, ws, map[string]any{"action": "connect", "apiKey": s.Key, "serviceName": s.Name})
-		require.Equal(t, "success", reply["status"])
+		rpc := enginetest.DialGRPC(t, base)
+		reply := rpc.Connect(t, s.Key, s.Name)
 		require.Equal(t, s.ID, reply["ownerId"])
-		return ws
+		return rpc
 	}
 	poll := func(t *testing.T, sql string, want int, args ...any) {
 		t.Helper()
@@ -209,12 +191,12 @@ func runMultiSystemJoin(t *testing.T) {
 			// A repeated join must not create duplicate participant rows.
 			require.Equal(t, "success", send(t, b, join)["status"])
 			for i, step := range []string{"order_received", "inventory_reserved", "dispatch_requested", "dispatched"} {
-				ws := a
+				rpc := a
 				if i%2 == 1 {
-					ws = b
+					rpc = b
 				}
 				payload := event(id, step)
-				reply := send(t, ws, payload)
+				reply := send(t, rpc, payload)
 				require.Equal(t, "success", reply["status"], reply)
 				poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND step_name=$2 AND status='success'", 1, id, step)
 				if i == 1 {
@@ -241,11 +223,11 @@ func runMultiSystemJoin(t *testing.T) {
 		operations := 5
 		ready := make(chan struct{})
 		errors := make(chan error, 2)
-		for i, ws := range []*websocket.Conn{a, b} {
-			go func(i int, ws *websocket.Conn) {
+		for i, rpc := range []*enginetest.GRPCClient{a, b} {
+			go func(i int, rpc *enginetest.GRPCClient) {
 				<-ready
 				for j := 0; j < operations; j++ {
-					reply, err := exchange(ws, event(id, fmt.Sprintf("system_%d_operation_%d", i, j)))
+					reply, err := exchange(rpc, event(id, fmt.Sprintf("system_%d_operation_%d", i, j)))
 					if err != nil {
 						errors <- err
 						return
@@ -256,7 +238,7 @@ func runMultiSystemJoin(t *testing.T) {
 					}
 				}
 				errors <- nil
-			}(i, ws)
+			}(i, rpc)
 		}
 		close(ready)
 		for i := 0; i < 2; i++ {

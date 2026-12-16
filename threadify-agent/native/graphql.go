@@ -125,25 +125,7 @@ func graphqlTool(e *engine, name string, args object) object {
 			result = e.query(name, args)
 		}
 	}
-	// Harnest's media walker expects a scalar type. Preserve JSON Schema unions losslessly.
-	if hasSchemaType(result) {
-		return object{"data_json": encoded(result)}
-	}
 	return result
-}
-
-func hasSchemaType(v any) bool {
-	for k, x := range obj(v) {
-		if k == "type" && (obj(x) != nil || list(x) != nil) || hasSchemaType(x) {
-			return true
-		}
-	}
-	for _, x := range list(v) {
-		if hasSchemaType(x) {
-			return true
-		}
-	}
-	return false
 }
 
 func (e *engine) query(name string, args object) object {

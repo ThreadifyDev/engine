@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
+	"github.com/threadify/engine/tests/internal/enginetest"
 )
 
 func TestThreadDeleteAndEnd(t *testing.T) {
@@ -156,30 +156,16 @@ func TestThreadDeleteAndEnd(t *testing.T) {
 		}, 20*time.Second, 150*time.Millisecond, "SQL %q expected >= %d, got %d", sql, minWant, count)
 	}
 
-	connectWS := func(t *testing.T, apiKey string) *websocket.Conn {
+	connectRPC := func(t *testing.T, apiKey string) *enginetest.GRPCClient {
 		t.Helper()
-		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(base, "http://", "ws://", 1)+"/threads", nil)
-		require.NoError(t, err)
-		t.Cleanup(func() { ws.Close() })
-		require.NoError(t, ws.WriteJSON(map[string]any{"action": "connect", "apiKey": apiKey, "serviceName": "e2e-delete"}))
-		ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-		var reply map[string]any
-		require.NoError(t, ws.ReadJSON(&reply))
-		require.Equal(t, "success", reply["status"], "%v", reply)
-		return ws
+		rpc := enginetest.DialGRPC(t, base)
+		rpc.Connect(t, apiKey, "e2e-delete")
+		return rpc
 	}
 
-	sendWS := func(t *testing.T, ws *websocket.Conn, payload map[string]any) map[string]any {
+	sendRPC := func(t *testing.T, rpc *enginetest.GRPCClient, payload map[string]any) map[string]any {
 		t.Helper()
-		require.NoError(t, ws.WriteJSON(payload))
-		ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-		for {
-			var reply map[string]any
-			require.NoError(t, ws.ReadJSON(&reply))
-			if reply["action"] == payload["action"] {
-				return reply
-			}
-		}
+		return rpc.Call(t, payload)
 	}
 
 	// Publish a rulebook with a $thread.cancelled rule that always violates when normal EndThread cancels.
@@ -224,11 +210,11 @@ module.exports = rulebook(%q, [
 		require.Contains(t, []int{200, 201}, pCode, string(pRaw))
 	}
 
-	ws := connectWS(t, adminKey)
+	rpc := connectRPC(t, adminKey)
 	nowISO := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
 	createThread := func(label string, tags []string, refs map[string]string, finishStatus string) string {
-		reply := sendWS(t, ws, map[string]any{
+		reply := sendRPC(t, rpc, map[string]any{
 			"action":       "startThread",
 			"label":        label,
 			"rulebookName": rulebookName,
@@ -239,13 +225,12 @@ module.exports = rulebook(%q, [
 		require.Equal(t, "success", reply["status"], "%v", reply)
 		tid := reply["threadId"].(string)
 
-		stepReply := sendWS(t, ws, map[string]any{
+		stepReply := sendRPC(t, rpc, map[string]any{
 			"action":         "recordThreadEvent",
 			"threadId":       tid,
 			"stepName":       "work",
 			"status":         "success",
 			"type":           "managed",
-			"actor":          "owner",
 			"idempotencyKey": uuid.NewString(),
 			"startedAt":      nowISO(),
 			"finishedAt":     nowISO(),
@@ -254,7 +239,7 @@ module.exports = rulebook(%q, [
 		require.Equal(t, "success", stepReply["status"], "%v", stepReply)
 		pollCount(t, `SELECT count(*) FROM thread_step_states WHERE thread_id=$1`, 1, tid)
 		if finishStatus != "" {
-			endReply := sendWS(t, ws, map[string]any{"action": "threadEnd", "threadId": tid, "status": finishStatus})
+			endReply := sendRPC(t, rpc, map[string]any{"action": "threadEnd", "threadId": tid, "status": finishStatus})
 			require.Equal(t, "success", endReply["status"], "%v", endReply)
 			pollCount(t, `SELECT count(*) FROM threads WHERE id=$1 AND status=$2`, 1, tid, finishStatus)
 		} else {
@@ -416,16 +401,17 @@ module.exports = rulebook(%q, [
 	t.Run("delete_running_thread_and_waitfor_wakeup", func(t *testing.T) {
 		// Claim step grant with inv1 so inv2 can blocks in AwaitWait.
 		inv1 := uuid.NewString()
-		w1 := sendWS(t, ws, map[string]any{
+		w1 := sendRPC(t, rpc, map[string]any{
 			"action": "can", "threadId": tActiveSkip, "stepName": "guarded", "invocationId": inv1, "timeoutMs": 5000,
 		})
 		require.Equal(t, "allowed", w1["decision"], "%v", w1)
 
-		subWS := connectWS(t, adminKey)
-		// Subscribe on subWS so cancellation notifications reach this session.
-		joinReply := sendWS(t, subWS, map[string]any{"action": "joinThread", "threadId": tActiveSkip, "role": "participant"})
+		subRPC := connectRPC(t, adminKey)
+		subRPC.OpenWatch(t)
+		// Subscribe on subRPC so cancellation notifications reach this session.
+		joinReply := sendRPC(t, subRPC, map[string]any{"action": "joinThread", "threadId": tActiveSkip, "role": "participant"})
 		require.Equal(t, "success", joinReply["status"], "%v", joinReply)
-		subReply := sendWS(t, subWS, map[string]any{
+		subReply := sendRPC(t, subRPC, map[string]any{
 			"action":     "subscribe",
 			"stepName":   "global",
 			"eventTypes": []string{"step.cancelled"},
@@ -433,10 +419,10 @@ module.exports = rulebook(%q, [
 		require.Equal(t, "success", subReply["status"], "%v", subReply)
 
 		waitErrCh := make(chan map[string]any, 1)
-		wsWait := connectWS(t, adminKey)
+		rpcWait := connectRPC(t, adminKey)
 		go func() {
 			inv2 := uuid.NewString()
-			_ = wsWait.WriteJSON(map[string]any{
+			msg, err := rpcWait.CallRaw(ctx, map[string]any{
 				"action":       "can",
 				"threadId":     tActiveSkip,
 				"stepName":     "guarded",
@@ -445,17 +431,11 @@ module.exports = rulebook(%q, [
 				"requestId":    uuid.NewString(),
 				"timeoutMs":    15000,
 			})
-			for {
-				var msg map[string]any
-				if err := wsWait.ReadJSON(&msg); err != nil {
-					waitErrCh <- map[string]any{"readError": err.Error()}
-					return
-				}
-				if msg["action"] == "can" {
-					waitErrCh <- msg
-					return
-				}
+			if err != nil {
+				waitErrCh <- map[string]any{"rpcError": err.Error()}
+				return
 			}
+			waitErrCh <- msg
 		}()
 
 		// Give AwaitWait a moment to enter wait watch.
@@ -480,19 +460,19 @@ module.exports = rulebook(%q, [
 			t.Fatal("timed out waiting for waitFor to unblock on running thread deletion")
 		}
 
-		// Check cancellation notification arrived on subWS.
+		// Check cancellation notification arrived on subRPC Watch stream.
 		gotCancelNotice := false
-		subWS.SetReadDeadline(time.Now().Add(3 * time.Second))
-		for !gotCancelNotice {
-			var evt map[string]any
-			if err := subWS.ReadJSON(&evt); err != nil {
+		deadline := time.Now().Add(3 * time.Second)
+		for !gotCancelNotice && time.Now().Before(deadline) {
+			evt, err := subRPC.ReadPushRaw(time.Until(deadline))
+			if err != nil {
 				break
 			}
 			if typ, _ := evt["type"].(string); strings.Contains(typ, "cancel") || strings.Contains(fmt.Sprint(evt), "deleted by") {
 				gotCancelNotice = true
 			}
 		}
-		require.True(t, gotCancelNotice, "expected cancellation notification on subscriber WS")
+		require.True(t, gotCancelNotice, "expected cancellation notification on subscriber gRPC Watch stream")
 
 		// Tombstone records was_running = true; no $thread.cancelled violation rows stored.
 		var wasRunning bool
@@ -503,15 +483,15 @@ module.exports = rulebook(%q, [
 		require.Zero(t, violCnt)
 
 		// Subsequent step record or waitFor or join on deleted ID reports thread_deleted.
-		lateStep := sendWS(t, ws, map[string]any{
+		lateStep := sendRPC(t, rpc, map[string]any{
 			"action": "recordThreadEvent", "threadId": tActiveSkip, "stepName": "late", "status": "success",
-			"type": "managed", "actor": "owner", "startedAt": nowISO(), "finishedAt": nowISO(),
+			"type": "managed", "startedAt": nowISO(), "finishedAt": nowISO(),
 			"context": map[string]string{"k": "late"},
 		})
 		require.Equal(t, "error", lateStep["status"], "%v", lateStep)
 		require.Contains(t, lateStep["message"], "thread_deleted")
 
-		lateJoin := sendWS(t, ws, map[string]any{"action": "joinThread", "threadId": tActiveSkip, "role": "participant"})
+		lateJoin := sendRPC(t, rpc, map[string]any{"action": "joinThread", "threadId": tActiveSkip, "role": "participant"})
 		require.Equal(t, "error", lateJoin["status"], "%v", lateJoin)
 		require.Contains(t, lateJoin["message"], "thread_deleted")
 	})
@@ -519,7 +499,7 @@ module.exports = rulebook(%q, [
 	// 5. threadKey reuse clears prior tombstone so fresh thread & archiver writes succeed cleanly.
 	t.Run("threadkey_reusable_after_hard_delete", func(t *testing.T) {
 		key := "reusable-order-" + uuid.NewString()
-		first := sendWS(t, ws, map[string]any{
+		first := sendRPC(t, rpc, map[string]any{
 			"action": "thread", "threadKey": key, "label": "First Keyed", "rulebookName": rulebookName, "role": "owner",
 		})
 		require.Equal(t, "success", first["status"], "%v", first)
@@ -536,7 +516,7 @@ module.exports = rulebook(%q, [
 		pollCount(t, `SELECT count(*) FROM threads WHERE id=$1`, 0, threadID)
 
 		// Reuse the same threadKey! Must clear tombstone and persist steps cleanly.
-		reused := sendWS(t, ws, map[string]any{
+		reused := sendRPC(t, rpc, map[string]any{
 			"action": "thread", "threadKey": key, "label": "Reused Keyed", "rulebookName": rulebookName, "role": "owner",
 		})
 		require.Equal(t, "success", reused["status"], "%v", reused)
@@ -544,9 +524,9 @@ module.exports = rulebook(%q, [
 		pollCount(t, `SELECT count(*) FROM thread_retention_tombstones WHERE thread_id=$1`, 0, threadID)
 		pollCount(t, `SELECT count(*) FROM threads WHERE id=$1 AND status='active'`, 1, threadID)
 
-		rec := sendWS(t, ws, map[string]any{
+		rec := sendRPC(t, rpc, map[string]any{
 			"action": "recordThreadEvent", "threadId": threadID, "stepName": "reused_step", "status": "success",
-			"type": "managed", "actor": "owner", "startedAt": nowISO(), "finishedAt": nowISO(),
+			"type": "managed", "startedAt": nowISO(), "finishedAt": nowISO(),
 			"context": map[string]string{"k": "reused"},
 		})
 		require.Equal(t, "success", rec["status"], "%v", rec)
@@ -646,15 +626,15 @@ module.exports = rulebook(%q, [
 		}, 201)
 		betaKey := cred["key"].(string)
 
-		wsBeta := connectWS(t, betaKey)
-		r1 := sendWS(t, wsBeta, map[string]any{"action": "startThread", "label": "beta-done", "role": "owner", "tags": []string{"team-test"}})
+		rpcBeta := connectRPC(t, betaKey)
+		r1 := sendRPC(t, rpcBeta, map[string]any{"action": "startThread", "label": "beta-done", "role": "owner", "tags": []string{"team-test"}})
 		require.Equal(t, "success", r1["status"], "%v", r1)
 		betaDoneID := r1["threadId"].(string)
-		endBeta := sendWS(t, wsBeta, map[string]any{"action": "threadEnd", "threadId": betaDoneID, "status": "completed"})
+		endBeta := sendRPC(t, rpcBeta, map[string]any{"action": "threadEnd", "threadId": betaDoneID, "status": "completed"})
 		require.Equal(t, "success", endBeta["status"], "%v", endBeta)
 		pollCount(t, `SELECT count(*) FROM threads WHERE id=$1 AND status='completed'`, 1, betaDoneID)
 
-		r2 := sendWS(t, wsBeta, map[string]any{"action": "startThread", "label": "beta-active", "role": "owner", "tags": []string{"team-test"}})
+		r2 := sendRPC(t, rpcBeta, map[string]any{"action": "startThread", "label": "beta-active", "role": "owner", "tags": []string{"team-test"}})
 		require.Equal(t, "success", r2["status"], "%v", r2)
 		betaActiveID := r2["threadId"].(string)
 		pollCount(t, `SELECT count(*) FROM threads WHERE id=$1 AND status='active'`, 1, betaActiveID)

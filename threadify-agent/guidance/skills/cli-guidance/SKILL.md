@@ -19,7 +19,7 @@ for their saved Engine URL; if it is unavailable, use a clear placeholder.
 `threadify` is a separate client binary from the
 `threadify` Engine server. The CLI manages rulebooks, teams, profiles,
 threads, and the standalone OpenTelemetry collector (`threadify otel
-install|init|validate|start|operations|status`); use an SDK or `threadify-otel`
+install`, then `threadify-otel init|validate|start|operations|status`); use an SDK or `threadify-otel`
 to record runtime events. Load `sdk-guidance` for application code, including
 requests to migrate step calls.
 Use `threadify teams list` to list active workspace teams (and slugs). When

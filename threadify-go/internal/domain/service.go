@@ -18,7 +18,7 @@ type StepEventProcessor interface {
 	Stop() error
 }
 
-// ConnectionManager defines the interface for WebSocket connection management
+// ConnectionManager defines the interface for SDK connection management
 type ConnectionManager interface {
 	ConnectWithOwnerAndCompany(ownerID, apiKey, serviceName, companyID string) error
 	Disconnect(ownerID string) error
@@ -112,7 +112,7 @@ type NotificationConsumer interface {
 
 // NotificationRouter defines the interface for internal notification routing
 type NotificationRouter interface {
-	HandleConnect(sessionID, ownerID string, maxInFlight int, conn WSConnection, connMutex WSMutex) error
+	HandleConnect(sessionID, ownerID string, maxInFlight int, conn SDKConnection, connMutex SDKMutex) error
 	HandleDisconnect(sessionID string) error
 	HandleSubscribe(sessionID, stepName, rulebook string, eventTypes []string) error
 	HandleUnsubscribe(sessionID, stepName, rulebook string) error
@@ -147,13 +147,13 @@ type RBACLoader interface {
 	GetPermissionsForRoles(roleNames []string, scopeLevel string) []string
 }
 
-// WSConnection is a mockable subset of websocket.Conn
-type WSConnection interface {
+// SDKConnection is a mockable transport writer for server-pushed SDK session messages.
+type SDKConnection interface {
 	WriteJSON(v interface{}) error
 }
 
-// WSMutex is a mockable subset of sync.Mutex for connection writing
-type WSMutex interface {
+// SDKMutex is a mockable subset of sync.Mutex for connection writing.
+type SDKMutex interface {
 	Lock()
 	Unlock()
 }

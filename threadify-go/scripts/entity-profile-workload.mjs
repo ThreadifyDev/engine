@@ -216,5 +216,5 @@ try {
   result.finishedAt = new Date().toISOString();
   result.runs.sort((a, b) => a.label.localeCompare(b.label));
   save();
-  for (const connection of connections) connection.ws.close();
+  await Promise.allSettled(connections.map(connection => connection.close()));
 }

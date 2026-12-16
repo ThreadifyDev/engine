@@ -11,7 +11,7 @@ history with post-quantum cryptographic seals.
 
 ## Run the Engine
 
-The Engine is one process that serves the dashboard, the SDK (WebSocket and native gRPC)
+The Engine is one process that serves the dashboard, the SDK (native gRPC and gRPC-Web)
 endpoints, and the GraphQL and MCP APIs. Bring PostgreSQL; the Engine starts
 its own embedded NATS broker and keeps live state in PostgreSQL. OpenTelemetry
 traces are bridged via the standalone `threadify-otel` binary.

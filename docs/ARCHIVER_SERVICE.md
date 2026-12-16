@@ -2,12 +2,12 @@
 
 ## Overview
 
-The **Archiver** runs in-process in `--mode combined` (default) or standalone in `--mode writer`. It consumes asynchronous archival events from **NATS JetStream** and writes durable batches to **PostgreSQL**, keeping API and WebSocket handlers fast and non-blocking.
+The **Archiver** runs in-process in `--mode combined` (default) or standalone in `--mode writer`. It consumes asynchronous archival events from **NATS JetStream** and writes durable batches to **PostgreSQL**, keeping API and gRPC (`threadify.v1.ThreadifyService`) handlers fast and non-blocking.
 
 ## Architecture
 
 ```text
-Engine API / WebSocket → NATS JetStream (WorkQueue) → Archiver Consumers → PostgreSQL (Batched Writes)
+Engine API / gRPC → NATS JetStream (WorkQueue) → Archiver Consumers → PostgreSQL (Batched Writes)
 ```
 
 ### Consumers

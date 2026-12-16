@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/pkg/ledger"
+	"github.com/threadify/engine/tests/internal/enginetest"
 )
 
 func TestRulebookAutoCloseAndMaxDuration(t *testing.T) {
@@ -146,26 +146,12 @@ func TestRulebookAutoCloseAndMaxDuration(t *testing.T) {
 		}, 10*time.Second, 100*time.Millisecond)
 	}
 
-	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(base, "http://", "ws://", 1)+"/threads", nil)
-	require.NoError(t, err)
-	defer ws.Close()
-	require.NoError(t, ws.WriteJSON(map[string]any{"action": "connect", "apiKey": apiKey, "serviceName": "autoclose-e2e"}))
-	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-	var connReply map[string]any
-	require.NoError(t, ws.ReadJSON(&connReply))
-	require.Equal(t, "success", connReply["status"])
+	rpc := enginetest.DialGRPC(t, base)
+	rpc.Connect(t, apiKey, "autoclose-e2e")
 
-	sendWS := func(t *testing.T, payload map[string]any) map[string]any {
+	sendRPC := func(t *testing.T, payload map[string]any) map[string]any {
 		t.Helper()
-		require.NoError(t, ws.WriteJSON(payload))
-		ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-		for {
-			var reply map[string]any
-			require.NoError(t, ws.ReadJSON(&reply))
-			if reply["action"] == payload["action"] {
-				return reply
-			}
-		}
+		return rpc.Call(t, payload)
 	}
 
 	assertClosedAndPQVerified := func(t *testing.T, threadID string, wantSteps, wantViolations int) {
@@ -227,12 +213,12 @@ module.exports = rulebook(%q, [
 
 	// 1. Thread auto-closed by rulebook maxDuration ("1500ms").
 	t.Run("maxDuration_auto_closes_and_seals_thread", func(t *testing.T) {
-		started := sendWS(t, map[string]any{"action": "startThread", "label": "maxdur-test", "rulebookName": rbName, "role": "owner"})
+		started := sendRPC(t, map[string]any{"action": "startThread", "label": "maxdur-test", "rulebookName": rbName, "role": "owner"})
 		require.Equal(t, "success", started["status"], "%v", started)
 		tid := started["threadId"].(string)
 
 		now := time.Now().UTC()
-		rec := sendWS(t, map[string]any{
+		rec := sendRPC(t, map[string]any{
 			"action":         "recordThreadEvent",
 			"threadId":       tid,
 			"stepName":       "work",
@@ -250,12 +236,12 @@ module.exports = rulebook(%q, [
 
 	// 2. Thread closed immediately by step rule calling ctx.closeThread(...).
 	t.Run("step_rule_closeThread_closes_and_rejects_late_writes", func(t *testing.T) {
-		started := sendWS(t, map[string]any{"action": "startThread", "label": "step-close-test", "rulebookName": rbName, "role": "owner"})
+		started := sendRPC(t, map[string]any{"action": "startThread", "label": "step-close-test", "rulebookName": rbName, "role": "owner"})
 		require.Equal(t, "success", started["status"], "%v", started)
 		tid := started["threadId"].(string)
 
 		now := time.Now().UTC()
-		rec := sendWS(t, map[string]any{
+		rec := sendRPC(t, map[string]any{
 			"action":         "recordThreadEvent",
 			"threadId":       tid,
 			"stepName":       "finish_now",
@@ -271,7 +257,7 @@ module.exports = rulebook(%q, [
 		assertClosedAndPQVerified(t, tid, 1, 0)
 
 		// Late write to the closed thread must be rejected.
-		late := sendWS(t, map[string]any{
+		late := sendRPC(t, map[string]any{
 			"action":         "recordThreadEvent",
 			"threadId":       tid,
 			"stepName":       "after_close",
@@ -287,12 +273,12 @@ module.exports = rulebook(%q, [
 
 	// 3. Thread closed by `after` timer rule calling ctx.closeThread(...).
 	t.Run("after_rule_closeThread_closes_and_seals_thread", func(t *testing.T) {
-		started := sendWS(t, map[string]any{"action": "startThread", "label": "after-close-test", "rulebookName": rbName, "role": "owner"})
+		started := sendRPC(t, map[string]any{"action": "startThread", "label": "after-close-test", "rulebookName": rbName, "role": "owner"})
 		require.Equal(t, "success", started["status"], "%v", started)
 		tid := started["threadId"].(string)
 
 		now := time.Now().UTC()
-		rec := sendWS(t, map[string]any{
+		rec := sendRPC(t, map[string]any{
 			"action":         "recordThreadEvent",
 			"threadId":       tid,
 			"stepName":       "start_idle",

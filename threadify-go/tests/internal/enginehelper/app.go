@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 
 	"github.com/threadify/engine/internal/app"
 	"github.com/threadify/engine/internal/config"
@@ -15,7 +14,6 @@ import (
 
 type EngineApp struct {
 	BaseURL string
-	WSURL   string
 	Client  *http.Client
 
 	ts  *httptest.Server
@@ -29,13 +27,15 @@ func StartApp(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*Eng
 		return nil, fmt.Errorf("app new: %w", err)
 	}
 
-	ts := httptest.NewServer(a.Handler)
-	baseURL := ts.URL
-	wsURL := strings.Replace(baseURL, "http://", "ws://", 1)
+	ts := httptest.NewUnstartedServer(a.Handler)
+	ts.Config.Protocols = new(http.Protocols)
+	ts.Config.Protocols.SetHTTP1(true)
+	ts.Config.Protocols.SetHTTP2(true)
+	ts.Config.Protocols.SetUnencryptedHTTP2(true)
+	ts.Start()
 
 	return &EngineApp{
-		BaseURL: baseURL,
-		WSURL:   wsURL,
+		BaseURL: ts.URL,
 		Client:  ts.Client(),
 		ts:      ts,
 		app:     a,

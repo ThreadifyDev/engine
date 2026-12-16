@@ -19,17 +19,17 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
+	"github.com/threadify/engine/tests/internal/enginetest"
 	"threadify-go/shared/teams"
 )
 
 // TestCodeRulebooksEndToEnd exercises the full code rulebook lifecycle against a
 // live local threadify-engine binary and the standalone threadify CLI binary:
 // setup -> draft sync -> live guard -> status transitions -> imports & reach ->
-// live WebSocket steps + waitFor -> Postgres archival -> pull & diff ->
+// live gRPC steps + waitFor -> Postgres archival -> pull & diff ->
 // backtest with local import override & --fail-on -> reach confirmation -> 409 conflict.
 func TestCodeRulebooksEndToEnd(t *testing.T) {
 	cliBinary := os.Getenv("THREADIFY_E2E_CLI_BINARY")
@@ -46,7 +46,6 @@ func TestCodeRulebooksEndToEnd(t *testing.T) {
 	v.SetConfigFile(filepath.Join(dir, "config.yaml"))
 	require.NoError(t, v.ReadInConfig())
 	base := fmt.Sprintf("http://127.0.0.1:%d", v.GetInt("server.port"))
-	wsBase := fmt.Sprintf("ws://127.0.0.1:%d/threads", v.GetInt("server.port"))
 
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, v.GetString("postgres.url"))
@@ -200,24 +199,15 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	require.NoError(t, err, stderr)
 	require.Contains(t, out, "Uploaded payments v1 as a draft")
 
-	// Connect WebSocket client and verify starting a live thread against draft-only `payments` is rejected.
-	ws, _, err := websocket.DefaultDialer.Dial(wsBase, nil)
-	require.NoError(t, err)
-	defer ws.Close()
-	wsSend := func(msg map[string]any) map[string]any {
-		require.NoError(t, ws.WriteJSON(msg))
-		for {
-			var reply map[string]any
-			require.NoError(t, ws.ReadJSON(&reply))
-			if reply["action"] == msg["action"] || reply["action"] == "error" {
-				return reply
-			}
-		}
+	// Connect gRPC client and verify starting a live thread against draft-only `payments` is rejected.
+	rpc := enginetest.DialGRPC(t, base)
+	rpcSend := func(msg map[string]any) map[string]any {
+		return rpc.Call(t, msg)
 	}
-	connReply := wsSend(map[string]any{"action": "connect", "apiKey": apiKey, "serviceName": "e2e-svc", "subscribedEvents": []string{}})
+	connReply := rpcSend(map[string]any{"action": "connect", "apiKey": apiKey, "serviceName": "e2e-svc", "subscribedEvents": []string{}})
 	require.Equal(t, "success", connReply["status"], "%v", connReply)
 
-	draftStart := wsSend(map[string]any{"action": "startThread", "label": "draft-check", "rulebookName": "payments", "role": "owner"})
+	draftStart := rpcSend(map[string]any{"action": "startThread", "label": "draft-check", "rulebookName": "payments", "role": "owner"})
 	require.NotEqual(t, "success", draftStart["status"], "unpublished draft must not start live threads: %v", draftStart)
 	require.Contains(t, fmt.Sprint(draftStart["message"]), "no live published version")
 
@@ -258,9 +248,9 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	require.Len(t, reachResp.Data.RulebookReach.Pinned, 1)
 	require.Equal(t, "checkout", reachResp.Data.RulebookReach.Pinned[0]["name"])
 
-	// 6. Run live WebSocket threads under `refunds` (which composes `payments`):
+	// 6. Run live gRPC threads under `refunds` (which composes `payments`):
 	// Thread 1: waitFor ship_order DENIED by imported `payments` -> take_payment(150) -> waitFor ship_order ALLOWED -> issue_refund(100) -> complete (missing receipt).
-	t1Reply := wsSend(map[string]any{
+	t1Reply := rpcSend(map[string]any{
 		"action": "startThread", "label": "order-1", "rulebookName": "refunds", "role": "owner",
 		"refs": map[string]string{"tier": "enterprise", "order_id": "ORD-1"},
 		"tags": []string{"checkout"},
@@ -268,13 +258,13 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	require.Equal(t, "success", t1Reply["status"], "%v", t1Reply)
 	t1ID := t1Reply["threadId"].(string)
 
-	waitDenied := wsSend(map[string]any{"action": "can", "threadId": t1ID, "stepName": "ship_order", "invocationId": uuid.NewString(), "timeoutMs": 500})
+	waitDenied := rpcSend(map[string]any{"action": "can", "threadId": t1ID, "stepName": "ship_order", "invocationId": uuid.NewString(), "timeoutMs": 500})
 	require.Equal(t, "denied", waitDenied["decision"], "imported payments rulebook must deny ship_order before payment: %v", waitDenied)
 
 	nowISO := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
-	rec1 := wsSend(map[string]any{
+	rec1 := rpcSend(map[string]any{
 		"action": "recordThreadEvent", "threadId": t1ID, "stepName": "take_payment", "status": "success",
-		"type": "managed", "actor": "owner", "startedAt": nowISO(), "finishedAt": nowISO(), "idempotencyKey": uuid.NewString(),
+		"type": "managed", "startedAt": nowISO(), "finishedAt": nowISO(), "idempotencyKey": uuid.NewString(),
 		"context": map[string]string{"amount": "150"},
 	})
 	require.Equal(t, "success", rec1["status"], "%v", rec1)
@@ -283,21 +273,21 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	shipInv := uuid.NewString()
 	var lastWait map[string]any
 	require.Eventually(t, func() bool {
-		lastWait = wsSend(map[string]any{"action": "can", "threadId": t1ID, "stepName": "ship_order", "invocationId": shipInv, "timeoutMs": 500})
+		lastWait = rpcSend(map[string]any{"action": "can", "threadId": t1ID, "stepName": "ship_order", "invocationId": shipInv, "timeoutMs": 500})
 		return lastWait["decision"] == "allowed"
 	}, 10*time.Second, 150*time.Millisecond, "ship_order should be allowed once take_payment succeeds; last reply: %v", lastWait)
 
-	rec2 := wsSend(map[string]any{
+	rec2 := rpcSend(map[string]any{
 		"action": "recordThreadEvent", "threadId": t1ID, "stepName": "issue_refund", "status": "success",
-		"type": "managed", "actor": "owner", "startedAt": nowISO(), "finishedAt": nowISO(), "idempotencyKey": uuid.NewString(),
+		"type": "managed", "startedAt": nowISO(), "finishedAt": nowISO(), "idempotencyKey": uuid.NewString(),
 		"context": map[string]string{"amount": "100"},
 	})
 	require.Equal(t, "success", rec2["status"], "%v", rec2)
-	end1 := wsSend(map[string]any{"action": "threadEnd", "threadId": t1ID, "status": "completed"})
+	end1 := rpcSend(map[string]any{"action": "threadEnd", "threadId": t1ID, "status": "completed"})
 	require.Equal(t, "success", end1["status"], "%v", end1)
 
 	// Thread 2: take_payment(50) -> issue_refund(80) -> send_receipt -> complete.
-	t2Reply := wsSend(map[string]any{
+	t2Reply := rpcSend(map[string]any{
 		"action": "startThread", "label": "order-2", "rulebookName": "refunds", "role": "owner",
 		"refs": map[string]string{"tier": "enterprise", "order_id": "ORD-2"},
 		"tags": []string{"checkout"},
@@ -305,16 +295,16 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	require.Equal(t, "success", t2Reply["status"], "%v", t2Reply)
 	t2ID := t2Reply["threadId"].(string)
 	for _, ev := range []map[string]any{
-		{"action": "recordThreadEvent", "threadId": t2ID, "stepName": "take_payment", "status": "success", "type": "managed", "actor": "owner", "startedAt": nowISO(), "finishedAt": nowISO(), "idempotencyKey": uuid.NewString(), "context": map[string]string{"amount": "50"}},
-		{"action": "recordThreadEvent", "threadId": t2ID, "stepName": "issue_refund", "status": "success", "type": "managed", "actor": "owner", "startedAt": nowISO(), "finishedAt": nowISO(), "idempotencyKey": uuid.NewString(), "context": map[string]string{"amount": "80"}},
-		{"action": "recordThreadEvent", "threadId": t2ID, "stepName": "send_receipt", "status": "success", "type": "managed", "actor": "owner", "startedAt": nowISO(), "finishedAt": nowISO(), "idempotencyKey": uuid.NewString(), "context": map[string]string{"channel": "email"}},
+		{"action": "recordThreadEvent", "threadId": t2ID, "stepName": "take_payment", "status": "success", "type": "managed", "startedAt": nowISO(), "finishedAt": nowISO(), "idempotencyKey": uuid.NewString(), "context": map[string]string{"amount": "50"}},
+		{"action": "recordThreadEvent", "threadId": t2ID, "stepName": "issue_refund", "status": "success", "type": "managed", "startedAt": nowISO(), "finishedAt": nowISO(), "idempotencyKey": uuid.NewString(), "context": map[string]string{"amount": "80"}},
+		{"action": "recordThreadEvent", "threadId": t2ID, "stepName": "send_receipt", "status": "success", "type": "managed", "startedAt": nowISO(), "finishedAt": nowISO(), "idempotencyKey": uuid.NewString(), "context": map[string]string{"channel": "email"}},
 	} {
-		r := wsSend(ev)
+		r := rpcSend(ev)
 		require.Equal(t, "success", r["status"], "%v", r)
 	}
-	end2 := wsSend(map[string]any{"action": "threadEnd", "threadId": t2ID, "status": "completed"})
+	end2 := rpcSend(map[string]any{"action": "threadEnd", "threadId": t2ID, "status": "completed"})
 	require.Equal(t, "success", end2["status"], "%v", end2)
-	_ = ws.Close()
+	_ = rpc.Close()
 
 	// Wait until Postgres archiver writes both threads and all 5 step_recorded activities.
 	require.Eventually(t, func() bool {

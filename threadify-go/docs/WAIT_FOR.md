@@ -1,6 +1,6 @@
 # `can` and `waitFor`
 
-Two WebSocket actions coordinate work around a thread. `can` looks forward:
+Two gRPC operations (`threadify.v1.ThreadifyService/Can` and `threadify.v1.ThreadifyService/WaitFor`) coordinate work around a thread. `can` looks forward:
 may this step run next? `waitFor` looks back: has this step happened, and was it
 judged correct? A step is **correct** when it succeeded and every rule on it
 passed. Both use the existing connection and the thread's rulebook.
@@ -130,22 +130,22 @@ remains observational; `can` before execution supplies the gate.
 
 ## Protocol
 
-- `can`: `{ action: "can", threadId, stepName, invocationId (UUID), context?, await: true, timeoutMs, requestId }`.
+- `Can` (`threadify.v1.ThreadifyService/Can`): `{ threadId, stepName, invocationId (UUID), context?, await: true, timeoutMs, requestId }`.
   Decisions: `allowed`, `denied`, `unavailable`, `timed_out`, `cancelled`.
-  `{ action: "can", threadId, stepName, invocationId, cancel: true }` closes an unreported reservation.
-- `waitFor`: `{ action: "waitFor", threadId, stepName, stepId?, await: true, timeoutMs, requestId }`.
+  Setting `cancel: true` with `{ threadId, stepName, invocationId }` closes an unreported reservation.
+- `WaitFor` (`threadify.v1.ThreadifyService/WaitFor`): `{ threadId, stepName, stepId?, await: true, timeoutMs, requestId }`.
   Decisions: `passed`, `violated`, `failed`, `unvalidated`, `unavailable`, `timed_out`, `cancelled`,
   with the judged `stepId` and the reported `stepStatus`.
-- A report with `waitFor: true` receives its validation in the **original submission response**.
+- A `RecordThreadEvent` call with `waitFor: true` receives its validation in the **original submission response**.
 
-Pending responses run separately from the connection's reader, so new events can
-arrive on the same socket. The Engine subscribes to live state changes (PostgreSQL
+Pending unary RPC waits run concurrently per session, so new events can arrive
+on the same session. The Engine subscribes to live state changes (PostgreSQL
 LISTEN/NOTIFY) before rereading state, rechecks authoritative state on a change,
 and sends one final response when ready. There is no SDK polling. Without
-`await`, either action returns a single immediate snapshot, which may be `pending`.
+`await`, either RPC returns a single immediate snapshot, which may be `pending`.
 
-Waits are bounded to 32 pending requests per WebSocket and 256 per Engine; excess
-requests are rejected. `cancelWait` with a `targetRequestId` cancels only a
-pending request on that same connection. The Engine's wait budget starts when the
-frame is read. Cancellation stops waiting; it does not retract an already recorded
+Waits are bounded to 32 pending requests per session and 256 per Engine; excess
+requests are rejected. Cancelling a unary RPC context cancels only that pending
+request on the Engine. The Engine's wait budget starts when the RPC request is
+received. Cancellation stops waiting; it does not retract an already recorded
 event or undo a grant. Missing or incomplete live state fails closed.

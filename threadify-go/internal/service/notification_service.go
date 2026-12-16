@@ -750,7 +750,7 @@ func (s *NotificationService) completeTerminalStepThread(
 	s.cancelThreadMaxDurationTimeout(ctx, threadID)
 
 	// Update thread status to "completed" synchronously.
-	// This is critical: it must happen before any WebSocket disconnect can call EndThread.
+	// This is critical: it must happen before any SDK session disconnect can call EndThread.
 	if s.threadRepo != nil {
 		if err := s.threadRepo.UpdateThreadStatus(ctx, threadID, domain.ThreadStatusCompleted, eventTimestamp); err != nil {
 			s.logger.Error("failed to update thread status",

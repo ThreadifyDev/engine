@@ -33,10 +33,10 @@ type Session struct {
 	ID            string
 	OwnerID       string
 	MaxInFlight   int
-	Conn          domain.WSConnection
+	Conn          domain.SDKConnection
 	Subscriptions map[string]*ClientSubscription
 	mu            sync.RWMutex
-	sendMu        domain.WSMutex
+	sendMu        domain.SDKMutex
 }
 
 type NotificationRouter struct {
@@ -86,7 +86,7 @@ func NewNotificationRouter(nc *nats.Conn, natsConfig *config.NATSConfig, logger 
 	}, nil
 }
 
-func (r *NotificationRouter) HandleConnect(sessionID, ownerID string, maxInFlight int, conn domain.WSConnection, connMutex domain.WSMutex) error {
+func (r *NotificationRouter) HandleConnect(sessionID, ownerID string, maxInFlight int, conn domain.SDKConnection, connMutex domain.SDKMutex) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -376,7 +376,7 @@ func (r *NotificationRouter) Stop() error {
 	return nil
 }
 
-// SendMessage is the only method that should be used for WebSocket writes.
+// SendMessage is the only method that should be used for SDK session writes.
 func (s *Session) SendMessage(message interface{}) error {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()

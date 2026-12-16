@@ -23,10 +23,10 @@ type socketWaits struct {
 	mu      sync.Mutex
 	pending map[string]*pendingSocketWait
 	wg      sync.WaitGroup
-	handler *WebSocketHandler
+	handler *SDKDispatcher
 }
 
-func newSocketWaits(h *WebSocketHandler) *socketWaits {
+func newSocketWaits(h *SDKDispatcher) *socketWaits {
 	return &socketWaits{pending: map[string]*pendingSocketWait{}, handler: h}
 }
 func (w *socketWaits) reserve(ctx context.Context, id string, timeoutMs int) (*pendingSocketWait, error) {
@@ -76,14 +76,6 @@ func (w *socketWaits) reserveAt(ctx context.Context, id string, timeoutMs int, r
 	w.wg.Add(1)
 	return slot, nil
 }
-func (w *socketWaits) cancel(id string) {
-	w.mu.Lock()
-	slot := w.pending[id]
-	w.mu.Unlock()
-	if slot != nil {
-		slot.cancel()
-	}
-}
 func (w *socketWaits) cancelAll() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -107,7 +99,7 @@ func correlatedResponse(response interface{}, msg map[string]interface{}) interf
 
 // beginSocketWait reserves capacity before accepting an event that requests a
 // final validation response. Ordinary event handling remains ordered in the reader.
-func (h *WebSocketHandler) beginSocketWait(ctx context.Context, action string, msg map[string]interface{}, raw []byte, waits *socketWaits, receivedAt time.Time) (*pendingSocketWait, error) {
+func (h *SDKDispatcher) beginSocketWait(ctx context.Context, action string, msg map[string]interface{}, raw []byte, waits *socketWaits, receivedAt time.Time) (*pendingSocketWait, error) {
 	await, _ := msg["await"].(bool)
 	reportWait, _ := msg["waitFor"].(bool)
 	cancel, _ := msg["cancel"].(bool)
@@ -174,31 +166,4 @@ func buildRecordEventWaitRequest(raw []byte, response interface{}) (domain.WaitR
 		Await:        true,
 	}
 	return req, report, true
-}
-
-// deferSocketResponse returns true only when a goroutine owns the final response.
-// It captures authentication values while the reader owns the session; it never
-// reads mutable session identity from a background goroutine.
-func (h *WebSocketHandler) deferSocketResponse(action string, raw []byte, msg map[string]interface{}, response interface{}, session *WSSession, slot *pendingSocketWait) bool {
-	req, report, ok := buildDeferredWaitRequest(action, raw, response)
-	if !ok {
-		return false
-	}
-	owner, company := session.ownerID, session.companyID
-	waiter := h.threadService.(domain.AwaitService)
-	go func() {
-		defer slot.finish()
-		result := waiter.AwaitWait(slot.ctx, req, owner, company)
-		var final interface{} = result
-		if report != nil {
-			report.Validation = result
-			final = report
-		}
-		if err := session.SendMessage(correlatedResponse(final, msg)); err != nil {
-			if closer, ok := session.conn.(interface{ Close() error }); ok {
-				_ = closer.Close()
-			}
-		}
-	}()
-	return true
 }

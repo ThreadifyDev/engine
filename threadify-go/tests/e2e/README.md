@@ -26,7 +26,7 @@ go test ./e2e -run '^TestStandaloneMultiSystemJoin$' -v -count=1 -timeout=5m
 ```
 
 `TestStandaloneMultiSystemJoin` creates two standard service identities with
-separate expiring API keys and independent WebSocket connections. It covers:
+separate expiring API keys and independent gRPC connections. It covers:
 
 - Direct same-company joining, repeated joining and reconnecting.
 - Joining with an invitation token; rejection of an invalid token.
@@ -132,6 +132,6 @@ go test ./e2e -run '^TestStandaloneJobs$/^ingestion_filters$' -v -count=1 -timeo
 
 This disposable-only scenario saves and previews rules through the CLI, checks
 stale-save rejection, exports mixed and wholly excluded Protobuf batches, verifies
-that excluded traces create no threads, confirms SDK WebSocket events bypass the
+that excluded traces create no threads, confirms SDK gRPC events bypass the
 rules, and disables filtering to ingest a previously excluded trace. It never
 changes ingestion policy on a `THREADIFY_LIVE_DIR` target.

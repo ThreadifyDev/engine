@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/pkg/ledger"
+	"github.com/threadify/engine/tests/internal/enginetest"
 )
 
 func TestPostQuantumThreadIntegrityAndTamperDetection(t *testing.T) {
@@ -57,7 +57,7 @@ func TestPostQuantumThreadIntegrityAndTamperDetection(t *testing.T) {
 	require.NotEmpty(t, activePub.Ed25519Pub)
 	require.NotEmpty(t, activePub.MLDSA65Pub)
 
-	// Bootstrap admin key for GraphQL & WebSocket operations.
+	// Bootstrap admin key for GraphQL & gRPC operations.
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	adminClient := &http.Client{Jar: jar, Timeout: 15 * time.Second}
@@ -131,30 +131,11 @@ func TestPostQuantumThreadIntegrityAndTamperDetection(t *testing.T) {
 		return doc["data"].(map[string]any)
 	}
 
-	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(base, "http://", "ws://", 1)+"/threads", nil)
-	require.NoError(t, err)
-	defer ws.Close()
-	require.NoError(t, ws.WriteJSON(map[string]any{"action": "connect", "apiKey": apiKey, "serviceName": "pq-e2e"}))
-	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-	var connReply map[string]any
-	require.NoError(t, ws.ReadJSON(&connReply))
-	require.Equal(t, "success", connReply["status"])
-
-	sendWS := func(t *testing.T, payload map[string]any) map[string]any {
-		t.Helper()
-		require.NoError(t, ws.WriteJSON(payload))
-		ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-		for {
-			var reply map[string]any
-			require.NoError(t, ws.ReadJSON(&reply))
-			if reply["action"] == payload["action"] {
-				return reply
-			}
-		}
-	}
+	rpc := enginetest.DialGRPC(t, base)
+	rpc.Connect(t, apiKey, "pq-e2e")
 
 	// 2. Create a thread and record 2 steps with structured context.
-	started := sendWS(t, map[string]any{"action": "startThread", "label": "pq-integrity-test", "role": "owner"})
+	started := rpc.Call(t, map[string]any{"action": "startThread", "label": "pq-integrity-test", "role": "owner"})
 	require.Equal(t, "success", started["status"], "%v", started)
 	threadID := started["threadId"].(string)
 	require.NotEmpty(t, threadID)
@@ -181,7 +162,7 @@ func TestPostQuantumThreadIntegrityAndTamperDetection(t *testing.T) {
 	require.True(t, ver)
 
 	now := time.Now().UTC()
-	rec1 := sendWS(t, map[string]any{
+	rec1 := rpc.Call(t, map[string]any{
 		"action":          "recordThreadEvent",
 		"threadId":        threadID,
 		"stepName":        "authorize_payment",
@@ -194,7 +175,7 @@ func TestPostQuantumThreadIntegrityAndTamperDetection(t *testing.T) {
 	})
 	require.Equal(t, "success", rec1["status"], "%v", rec1)
 
-	rec2 := sendWS(t, map[string]any{
+	rec2 := rpc.Call(t, map[string]any{
 		"action":          "recordThreadEvent",
 		"threadId":        threadID,
 		"stepName":        "capture_payment",
@@ -261,7 +242,7 @@ func TestPostQuantumThreadIntegrityAndTamperDetection(t *testing.T) {
 	require.True(t, ver)
 
 	// 4. Complete the thread -> seal is atomically updated to status="completed" and verifies offline.
-	endReply := sendWS(t, map[string]any{
+	endReply := rpc.Call(t, map[string]any{
 		"action":   "threadEnd",
 		"threadId": threadID,
 		"status":   "completed",

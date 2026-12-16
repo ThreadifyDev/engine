@@ -9,7 +9,7 @@
 ### Features
 - **[Rulebooks](./RULEBOOKS.md)** - Code rulebook definitions, validation rules, and examples
 - **[Browser SDK](./browser-sdk.md)** - Browser capability tokens, auto-capture, and gRPC-Web
-- **[gRPC SDK Transport](./grpc-sdk.md)** - Native gRPC and gRPC-Web protocol, parity, and verification
+- **[gRPC SDK Transport](./grpc-sdk.md)** - Native gRPC and gRPC-Web protocol, deployment, and verification
 - **[OTLP Trace Ingestion](./OTLP_INGESTION.md)** - Standalone `threadify-otel` bridge and Threadify span attributes
 - **[Architecture](./ARCHITECTURE.md)** - System architecture and design decisions
 - **[Archiver Service](./ARCHIVER_SERVICE.md)** - Event archival to Postgres
@@ -37,7 +37,7 @@ TypeScript code definitions (`@threadify/rules`) that enforce:
 - SLA timers (`after`), thread duration limits (`maxDuration`), and durable follow-up actions (`ctx.triggerStep(...)`)
 
 ### Notifications
-Real-time validation results delivered via WebSocket:
+Real-time validation results delivered via gRPC (`threadify.v1.ThreadifyService/Watch`):
 - **`"passed"`**: Step succeeded with no violations
 - **`"violated"`**: Step has validation violations
 - **`"none"`**: No validation performed (no rulebook)
@@ -49,7 +49,7 @@ Real-time validation results delivered via WebSocket:
 │                        Client SDKs                          │
 │              (JavaScript, Python, Go, etc.)                 │
 └─────────────────────────────────────────────────────────────┘
-                            ↓ WebSocket
+                            ↓ gRPC / gRPC-Web
 ┌─────────────────────────────────────────────────────────────┐
 │                    Threadify Server (Go)                    │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐     │
@@ -64,7 +64,7 @@ Real-time validation results delivered via WebSocket:
 └─────────────────────────────────────────────────────────────┘
          ↓                                      ↓
 ┌──────────────────┐                  ┌──────────────────┐
-│    Archiver      │                  │   WebSocket      │
+│    Archiver      │                  │    gRPC Watch    │
 │   (Consumer)     │                  │    Consumer      │
 └──────────────────┘                  └──────────────────┘
          ↓                                      ↓
@@ -77,11 +77,11 @@ Real-time validation results delivered via WebSocket:
 ## Data Flow
 
 ### Step Recording
-1. Client records step via WebSocket
+1. Client records step via gRPC (`threadify.v1.ThreadifyService/RecordThreadEvent`)
 2. Server persists live state in PostgreSQL (with in-memory mirror)
 3. Code rulebook checks (`on` / `before`; `on` also covers thread events such as `$thread.completed`) evaluate synchronously in the sandbox
 4. Notification published to NATS
-5. WebSocket delivers to subscribed clients
+5. gRPC `Watch` stream delivers to subscribed clients
 6. Archiver writes durable history to PostgreSQL
 
 ### Validation Flow

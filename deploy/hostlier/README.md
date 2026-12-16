@@ -1,6 +1,6 @@
 # Deploy Threadify Engine on Hostlier
 
-This directory provides ready-to-validate Hostlier v2 deployment manifests for **Threadify Engine** (`ghcr.io/threadifydev/engine`) with persistent `/data` storage (embedded NATS JetStream + optional agent runtime cache), streaming HTTP / WebSocket / MCP support, and either **Hostlier-managed PostgreSQL** ([.hostlier](.hostlier)) or a **bundled PostgreSQL 16 sidecar** ([sidecar.hostlier](sidecar.hostlier)).
+This directory provides ready-to-validate Hostlier v2 deployment manifests for **Threadify Engine** (`ghcr.io/threadifydev/engine`) with persistent `/data` storage (embedded NATS JetStream + optional agent runtime cache), streaming HTTP / gRPC / gRPC-Web / MCP support, and either **Hostlier-managed PostgreSQL** ([.hostlier](.hostlier)) or a **bundled PostgreSQL 16 sidecar** ([sidecar.hostlier](sidecar.hostlier)).
 
 ## Prerequisites
 

@@ -19,17 +19,17 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
+	"github.com/threadify/engine/tests/internal/enginetest"
 
 	"threadify-go/shared/teams"
 )
 
 // TestTeamsPhase1LiveEngine verifies Phase 1 against a real running ./bin/threadify
 // binary: Default team bootstrap, Teams REST CRUD & soft-delete move tx, GraphQL
-// teams/team/Thread.teams/can(nil context), and WebSocket thread_teams writes.
+// teams/team/Thread.teams/can(nil context), and gRPC thread_teams writes.
 func TestTeamsPhase1LiveEngine(t *testing.T) {
 	dir := standaloneDirectory(t)
 	v := viper.New()
@@ -37,7 +37,6 @@ func TestTeamsPhase1LiveEngine(t *testing.T) {
 	require.NoError(t, v.ReadInConfig())
 
 	base := fmt.Sprintf("http://127.0.0.1:%d", v.GetInt("server.port"))
-	wsBase := fmt.Sprintf("ws://127.0.0.1:%d/threads", v.GetInt("server.port"))
 	ctx := context.Background()
 
 	pool, err := pgxpool.New(ctx, v.GetString("postgres.url"))
@@ -141,11 +140,10 @@ func TestTeamsPhase1LiveEngine(t *testing.T) {
 	supportSAID := saResp2["service_account"].(map[string]any)["id"].(string)
 	supportSAKey := seedAPIKeyForSA(t, ctx, pool, company, supportSAID)
 
-	// 5. Start a thread over live WebSocket as payments-svc -> thread_teams has Payments ('starter').
-	wsPay := connectWS(t, wsBase, paymentsSAKey)
-	defer wsPay.Close()
+	// 5. Start a thread over live gRPC as payments-svc -> thread_teams has Payments ('starter').
+	rpcPay := connectRPC(t, base, paymentsSAKey)
 
-	startResp := wsRoundTrip(t, wsPay, map[string]any{
+	startResp := rpcRoundTrip(t, rpcPay, map[string]any{
 		"action": "startThread",
 		"label":  "phase1-live-thread",
 	})
@@ -162,9 +160,8 @@ func TestTeamsPhase1LiveEngine(t *testing.T) {
 	threadToken := inv["threadToken"].(string)
 	require.NotEmpty(t, threadToken)
 
-	wsSup := connectWS(t, wsBase, supportSAKey)
-	defer wsSup.Close()
-	joinResp := wsRoundTrip(t, wsSup, map[string]any{
+	rpcSup := connectRPC(t, base, supportSAKey)
+	joinResp := rpcRoundTrip(t, rpcSup, map[string]any{
 		"action":      "joinThread",
 		"threadToken": threadToken,
 	})
@@ -268,26 +265,16 @@ func randomTestAPIKey(t *testing.T) string {
 	return "td_" + base64.RawURLEncoding.EncodeToString(b)
 }
 
-func connectWS(t *testing.T, wsURL, apiKey string) *websocket.Conn {
+func connectRPC(t *testing.T, baseURL, apiKey string) *enginetest.GRPCClient {
 	t.Helper()
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	require.NoError(t, err)
-	resp := wsRoundTrip(t, conn, map[string]any{
-		"action": "connect",
-		"apiKey": apiKey,
-	})
-	require.Equal(t, "success", resp["status"], resp)
-	return conn
+	client := enginetest.DialGRPC(t, baseURL)
+	client.Connect(t, apiKey)
+	return client
 }
 
-func wsRoundTrip(t *testing.T, conn *websocket.Conn, payload map[string]any) map[string]any {
+func rpcRoundTrip(t *testing.T, client *enginetest.GRPCClient, payload map[string]any) map[string]any {
 	t.Helper()
-	require.NoError(t, conn.SetWriteDeadline(time.Now().Add(10*time.Second)))
-	require.NoError(t, conn.WriteJSON(payload))
-	require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
-	var out map[string]any
-	require.NoError(t, conn.ReadJSON(&out))
-	return out
+	return client.Call(t, payload)
 }
 
 
@@ -311,7 +298,6 @@ func TestTeamsPhase2EnforcementLiveEngine(t *testing.T) {
 	require.NoError(t, v.ReadInConfig())
 
 	base := fmt.Sprintf("http://127.0.0.1:%d", v.GetInt("server.port"))
-	wsBase := fmt.Sprintf("ws://127.0.0.1:%d/threads", v.GetInt("server.port"))
 	ctx := context.Background()
 
 	pool, err := pgxpool.New(ctx, v.GetString("postgres.url"))
@@ -398,9 +384,8 @@ func TestTeamsPhase2EnforcementLiveEngine(t *testing.T) {
 	_, defSAKey := createSA("def-svc-1", defaultTeamID)
 
 	// 1. Cross-team live-mirror denial by ID + list omission + admin bypass.
-	wsPay1 := connectWS(t, wsBase, paySA1Key)
-	defer wsPay1.Close()
-	payStart := wsRoundTrip(t, wsPay1, map[string]any{"action": "startThread", "label": "pay-private"})
+	rpcPay1 := connectRPC(t, base, paySA1Key)
+	payStart := rpcRoundTrip(t, rpcPay1, map[string]any{"action": "startThread", "label": "pay-private"})
 	require.Equal(t, "success", payStart["status"], payStart)
 	payThreadID := payStart["threadId"].(string)
 
@@ -417,9 +402,8 @@ func TestTeamsPhase2EnforcementLiveEngine(t *testing.T) {
 	require.Equal(t, float64(0), supList["threads"].(map[string]any)["totalCount"])
 
 	// 2. Plain threadId join across teams returns code="invite_required"; same-team plain threadId succeeds.
-	wsSup := connectWS(t, wsBase, supSAKey)
-	defer wsSup.Close()
-	deniedJoin := wsRoundTrip(t, wsSup, map[string]any{
+	rpcSup := connectRPC(t, base, supSAKey)
+	deniedJoin := rpcRoundTrip(t, rpcSup, map[string]any{
 		"action":   "joinThread",
 		"threadId": payThreadID,
 		"role":     "support-agent",
@@ -427,9 +411,8 @@ func TestTeamsPhase2EnforcementLiveEngine(t *testing.T) {
 	require.Equal(t, "error", deniedJoin["status"], deniedJoin)
 	require.Equal(t, "invite_required", deniedJoin["code"], "expected invite_required code: %v", deniedJoin)
 
-	wsPay2 := connectWS(t, wsBase, paySA2Key)
-	defer wsPay2.Close()
-	sameTeamJoin := wsRoundTrip(t, wsPay2, map[string]any{
+	rpcPay2 := connectRPC(t, base, paySA2Key)
+	sameTeamJoin := rpcRoundTrip(t, rpcPay2, map[string]any{
 		"action":   "joinThread",
 		"threadId": payThreadID,
 		"role":     "payments-worker",
@@ -437,7 +420,7 @@ func TestTeamsPhase2EnforcementLiveEngine(t *testing.T) {
 	require.Equal(t, "success", sameTeamJoin["status"], sameTeamJoin)
 
 	// 3. Invite-token join adds Support to THAT thread only (not other Payments threads).
-	payStart2 := wsRoundTrip(t, wsPay1, map[string]any{"action": "startThread", "label": "pay-other"})
+	payStart2 := rpcRoundTrip(t, rpcPay1, map[string]any{"action": "startThread", "label": "pay-other"})
 	require.Equal(t, "success", payStart2["status"])
 	payThread2ID := payStart2["threadId"].(string)
 
@@ -445,7 +428,7 @@ func TestTeamsPhase2EnforcementLiveEngine(t *testing.T) {
 		"role": "support-helper", "accessLevel": "participant", "expiresIn": "1h",
 	})
 	require.Equal(t, http.StatusCreated, code, inv)
-	tokenJoin := wsRoundTrip(t, wsSup, map[string]any{
+	tokenJoin := rpcRoundTrip(t, rpcSup, map[string]any{
 		"action":      "joinThread",
 		"threadToken": inv["threadToken"].(string),
 	})
@@ -458,17 +441,17 @@ func TestTeamsPhase2EnforcementLiveEngine(t *testing.T) {
 	require.NotEmpty(t, supDenied2["errors"])
 
 	// 4. Per-team threadKey derivation + same-team 2nd SA resume + Default legacy ID.
-	keyedPay1 := wsRoundTrip(t, wsPay1, map[string]any{"action": "thread", "threadKey": "order-123", "label": "pay-order"})
+	keyedPay1 := rpcRoundTrip(t, rpcPay1, map[string]any{"action": "thread", "threadKey": "order-123", "label": "pay-order"})
 	require.Equal(t, "success", keyedPay1["status"], keyedPay1)
 	keyedPayID := keyedPay1["threadId"].(string)
 
-	keyedSup := wsRoundTrip(t, wsSup, map[string]any{"action": "thread", "threadKey": "order-123", "label": "sup-order"})
+	keyedSup := rpcRoundTrip(t, rpcSup, map[string]any{"action": "thread", "threadKey": "order-123", "label": "sup-order"})
 	require.Equal(t, "success", keyedSup["status"], keyedSup)
 	keyedSupID := keyedSup["threadId"].(string)
 	require.NotEqual(t, keyedPayID, keyedSupID, "same threadKey in two teams must produce two distinct threads")
 
 	// Second SA in Payments resumes Payments' thread via recordThreadEvent(threadKey) cleanly!
-	recRes := wsRoundTrip(t, wsPay2, map[string]any{
+	recRes := rpcRoundTrip(t, rpcPay2, map[string]any{
 		"action":         "recordThreadEvent",
 		"threadKey":      "order-123",
 		"stepName":       "capture_payment",
@@ -483,9 +466,8 @@ func TestTeamsPhase2EnforcementLiveEngine(t *testing.T) {
 	require.Equal(t, keyedPayID, recRes["threadId"])
 
 	// Default-team key derives exact legacy SHA1 UUID.
-	wsDef := connectWS(t, wsBase, defSAKey)
-	defer wsDef.Close()
-	keyedDef := wsRoundTrip(t, wsDef, map[string]any{"action": "thread", "threadKey": "order-123", "label": "def-order"})
+	rpcDef := connectRPC(t, base, defSAKey)
+	keyedDef := rpcRoundTrip(t, rpcDef, map[string]any{"action": "thread", "threadKey": "order-123", "label": "def-order"})
 	require.Equal(t, "success", keyedDef["status"], keyedDef)
 	refSum := sha256.Sum256([]byte("order-123"))
 	expectedLegacyID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(company+":ref:"+hex.EncodeToString(refSum[:]))).String()
@@ -510,7 +492,7 @@ module.exports = rulebook("billing_rules", [
 	require.Equal(t, http.StatusForbidden, code)
 
 	// Support SA starts a thread against Payments' rulebook -> BOTH Support (starter) and Payments (rulebook) land on thread_teams.
-	rbStart := wsRoundTrip(t, wsSup, map[string]any{
+	rbStart := rpcRoundTrip(t, rpcSup, map[string]any{
 		"action": "startThread", "rulebookName": "billing_rules", "role": "caller", "label": "cross-rb-thread",
 	})
 	require.Equal(t, "success", rbStart["status"], rbStart)
@@ -519,7 +501,7 @@ module.exports = rulebook("billing_rules", [
 	require.NotNil(t, dPayRB["thread"])
 
 	// Start a fresh private Payments thread for the user-move check below.
-	payStart3 := wsRoundTrip(t, wsPay1, map[string]any{"action": "startThread", "label": "pay-strictly-private"})
+	payStart3 := rpcRoundTrip(t, rpcPay1, map[string]any{"action": "startThread", "label": "pay-strictly-private"})
 	require.Equal(t, "success", payStart3["status"])
 	payPrivateThreadID := payStart3["threadId"].(string)
 
@@ -545,9 +527,8 @@ module.exports = rulebook("billing_rules", [
 		"name": "pay-svc-1", "description": "", "is_active": true, "team_id": supportID,
 	})
 	require.Equal(t, http.StatusOK, code)
-	wsPay1Moved := connectWS(t, wsBase, paySA1Key)
-	defer wsPay1Moved.Close()
-	movedStart := wsRoundTrip(t, wsPay1Moved, map[string]any{"action": "startThread", "label": "after-sa-move"})
+	rpcPay1Moved := connectRPC(t, base, paySA1Key)
+	movedStart := rpcRoundTrip(t, rpcPay1Moved, map[string]any{"action": "startThread", "label": "after-sa-move"})
 	require.Equal(t, "success", movedStart["status"])
 	movedThreadID := movedStart["threadId"].(string)
 	// Support sees movedThreadID; Payments does NOT; Payments STILL sees payThread2ID.
@@ -575,13 +556,13 @@ module.exports = rulebook("billing_rules", [
 
 	// Start 2 threads in Payments and 1 thread in Support all with customer_id="cust-42".
 	for i := 0; i < 2; i++ {
-		r := wsRoundTrip(t, wsPay2, map[string]any{
+		r := rpcRoundTrip(t, rpcPay2, map[string]any{
 			"action": "startThread", "label": fmt.Sprintf("pay-cust-%d", i),
 			"refs": map[string]string{"customer_id": "cust-42"},
 		})
 		require.Equal(t, "success", r["status"])
 	}
-	rSupCust := wsRoundTrip(t, wsSup, map[string]any{
+	rSupCust := rpcRoundTrip(t, rpcSup, map[string]any{
 		"action": "startThread", "label": "sup-cust-0",
 		"refs": map[string]string{"customer_id": "cust-42"},
 	})
@@ -640,7 +621,7 @@ module.exports = rulebook("billing_rules", [
 // embedded Phase 3 Dashboard) and verifies:
 //   - Embedded Dashboard serves the SPA HTML + JS bundle on / and /u/settings?tab=team
 //   - Real compiled threadify CLI runs `teams list` (human & --json) and `rule sync --team payments`
-//   - Real JS SDK and Python SDK hit live WebSocket /threads, surface `invite_required`
+//   - Real JS SDK and Python SDK hit live gRPC (threadify.v1.ThreadifyService), surface `invite_required`
 //     on cross-team join(threadId), and succeed with inviteParty() -> join(token)
 func TestTeamsPhase4CLISDKDashboardLiveEngine(t *testing.T) {
 	dir := standaloneDirectory(t)
@@ -764,7 +745,7 @@ export default rulebook("cli_team_checkout", [
 		require.Equal(t, "payments", rbSlug)
 	})
 
-	// 3. Real JS SDK live WebSocket test: cross-team join(threadId) throws err.code === 'invite_required',
+	// 3. Real JS SDK live gRPC test: cross-team join(threadId) throws err.code === 'invite_required',
 	//    then inviteParty() -> join(token) succeeds!
 	t.Run("js_sdk_invite_required_and_token_join", func(t *testing.T) {
 		jsDir := filepath.Join(repoRoot, "threadify-sdk")
@@ -803,7 +784,7 @@ try {
 		require.True(t, strings.Contains(string(out), "JS_SDK_TEAMS_OK:"), string(out))
 	})
 
-	// 4. Real Python SDK live WebSocket test: cross-team join(thread_id=...) raises ThreadifyError(code="invite_required"),
+	// 4. Real Python SDK live gRPC test: cross-team join(thread_id=...) raises ThreadifyError(code="invite_required"),
 	//    then invite_party() -> join(token=...) succeeds!
 	t.Run("python_sdk_invite_required_and_token_join", func(t *testing.T) {
 		pyDir := filepath.Join(repoRoot, "threadify-sdk-python")

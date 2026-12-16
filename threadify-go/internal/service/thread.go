@@ -232,7 +232,7 @@ func (s *ThreadService) HandleConnect(ctx context.Context, req *domain.ConnectCm
 }
 
 // HandleBrowserConnect registers a service principal whose short-lived grant
-// has already been verified by the WebSocket handler. No service key is stored.
+// has already been verified by the SDK dispatcher. No service key is stored.
 func (s *ThreadService) HandleBrowserConnect(ctx context.Context, ownerID, companyID, serviceName string) *domain.ConnectResponse {
 	if ownerID == "" || companyID == "" {
 		return &domain.ConnectResponse{Action: ActionConnect, Status: StepStatusError, Message: "authentication failed"}
@@ -1665,7 +1665,7 @@ func (s *ThreadService) notifyEndThreadSubscribers(thread *domain.Thread, thread
 	}
 	notificationSource := domain.NotificationSourceThread
 	notificationType := domain.NotificationType(fmt.Sprintf("thread.%s", status))
-	// Special handling for cancellations: route as step.cancelled for WS subscriptions
+	// Special handling for cancellations: route as step.cancelled for SDK subscriptions
 	if status == domain.ThreadStatusCancelled {
 		notificationSource = domain.NotificationSourceStep
 		notificationType = domain.NotificationTypeStepCancelled

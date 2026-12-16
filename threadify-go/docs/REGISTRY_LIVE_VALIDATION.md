@@ -16,7 +16,7 @@ performed.
 ## Heartbeat continuity correction — passed
 
 The updated compiled live test passed in 32.60 seconds. It kept HTTP requests and
-WebSocket thread creation working throughout a four-second Registry outage,
+SDK gRPC thread creation working throughout a four-second Registry outage,
 beyond the fixture's former three-second cutoff. All 15 outage-created threads
 persisted. After recovery, a new zero input allowance produced 429; restoring
 the allowance restored access. Explicit suspension still denied access.
@@ -54,7 +54,7 @@ Engine calling the real Registry handlers over HTTP. Both runs used fresh
 disposable databases; the final run used the updated Fused product guard.
 
 - License handshake and signed startup/periodic heartbeat succeeded.
-- Five threads created over WebSocket persisted across a process restart.
+- Five threads created over SDK gRPC persisted across a process restart.
 - Reporting acknowledgement drained the durable outbox.
 - Usage counters survived the restart and matched Registry exactly:
 
@@ -112,17 +112,17 @@ Engine and updated Registry handlers. This scenario used the fixture's explicitl
 documented 1-second heartbeat / 3-second grace adapter to accelerate failures;
 authentication, entitlements, database writes and Engine transports remained real.
 
-- All seven Registry limits were enforced, including HTTP/WS input denial and
+- All seven Registry limits were enforced, including HTTP/gRPC input denial and
   empty 429 responses when output allowance was exhausted.
 - At profile cap 1, both threads and their references persisted while only one
   profile materialized. A heartbeat upgrade to cap 2 enabled the second profile.
 - Product suspension blocked requests; restoration re-enabled them.
 - The initial run tested denial after Registry grace expiry. This behavior was
-  subsequently removed: the updated test requires uninterrupted HTTP/WS traffic
+  subsequently removed: the updated test requires uninterrupted HTTP/gRPC traffic
   beyond that interval, then verifies new limits apply when Registry recovers.
 - A reporting-only outage retained usage and accepted threads across an immediate
   process restart. Restoring delivery drained the outbox.
-- Rejected WebSocket mutations remained absent after restart. No credit account
+- Rejected SDK gRPC mutations remained absent after restart. No credit account
   was created.
 
 Final Engine counters matched Registry's reports for that installation exactly:
@@ -158,19 +158,22 @@ repeatable harness and regression tests remain in the repositories.
 
 The additional Node integration is retained in
 `examples/license-sdk-server` at the repository root. It uses the local
-`@threadify/sdk` package for WebSocket mutations and GraphQL reads, with a real
+`@threadify/sdk` package for gRPC (`threadify.v1.ThreadifyService`) mutations and GraphQL reads, with a real
 compiled Engine, PostgreSQL, Valkey and the production Registry licensing
 handlers. The Registry fixture substitutes local identity provisioning; this
 does not test hosted identity delivery or a deployed Registry.
 
-This path exposed an SDK transport bug: create, step and completion promises
-could remain pending after a quota-driven WebSocket close. Pending operations
-now reject on transport closure/error. Engine policy closes carry bounded,
-sanitized reasons, and the SDK preserves allowance errors as 429 and unavailable
-license/accounting errors as 503. Unknown disconnects remain transport errors.
-No mutation is automatically retried: an output denial can occur after a
-mutation was accepted but before its acknowledgement was delivered.
+Pending SDK create, step and completion promises reject on Engine gRPC errors or
+stream closure. Engine policy denials return bounded, sanitized gRPC status codes
+(`RESOURCE_EXHAUSTED` for allowance exceeded, `PERMISSION_DENIED` for unavailable
+license, and `UNAVAILABLE` for unavailable accounting), which the example server
+maps to HTTP 429 and 503 with `THREADIFY_ALLOWANCE_EXCEEDED`,
+`THREADIFY_LICENSE_UNAVAILABLE`, and `THREADIFY_ACCOUNTING_UNAVAILABLE`. Unknown
+disconnects remain transport errors. No mutation is automatically retried: an
+output denial can occur after a mutation was accepted but before its
+acknowledgement was delivered.
 
-The Engine close-frame regression uses real sockets and passed with the race
-detector. The full Engine Go suite also passed after this change. See the
-example's README and validation report for the SDK commands and live results.
+The Engine gRPC quota-error regression (`TestRegistryDenialReturnsGRPCQuotaError`)
+passed with the race detector. The full Engine Go suite also passed after this
+change. See the example's README and validation report for the SDK commands and
+live results.

@@ -1,11 +1,9 @@
 package registry
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -19,8 +17,8 @@ func StatusCode(err error) int {
 	return http.StatusServiceUnavailable
 }
 
-// Wrap meters HTTP at its stream boundary. WebSocket frames are checked by the
-// upgraded transport; keeping headers pending lets an initial denial return 429.
+// Wrap meters HTTP at its stream boundary. gRPC SDK sessions are metered by SDKRPCHandler.
+// Keeping headers pending lets an initial denial return 429.
 func (r *Runtime) Wrap(next http.Handler) http.Handler { return r.wrap(next, false) }
 
 // WrapEngine alone accepts authenticated one-use proofs that the API already
@@ -75,8 +73,8 @@ func (r *Runtime) serveMetered(next http.Handler, w http.ResponseWriter, req *ht
 		req.Body = &meteredReader{ReadCloser: req.Body, r: r, ctx: req.Context(), onError: writer.setInputError}
 	}
 	next.ServeHTTP(writer, req)
-	// Empty responses consume a response unit too, while hijacked streams own their framing.
-	if !writer.started && !writer.hijacked {
+	// Empty responses consume a response unit too.
+	if !writer.started {
 		writer.finish()
 	}
 }
@@ -107,7 +105,7 @@ type meteredWriter struct {
 	http.ResponseWriter
 	r                                 *Runtime
 	ctx                               context.Context
-	started, messageCounted, hijacked bool
+	started, messageCounted bool
 	status                            int
 	inputError                        error
 	errorMu                           sync.Mutex
@@ -212,19 +210,6 @@ func (m *meteredWriter) Flush() {
 	if strings.HasPrefix(strings.ToLower(m.Header().Get("Content-Type")), "text/event-stream") {
 		m.messageCounted = false
 	}
-}
-
-// Hijack transfers accounting to the WebSocket message hooks after a successful upgrade.
-func (m *meteredWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	h, ok := m.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, errors.New("hijacking unsupported")
-	}
-	conn, rw, err := h.Hijack()
-	if err == nil {
-		m.hijacked = true
-	}
-	return conn, rw, err
 }
 
 // Unwrap supports standard HTTP response controllers without changing ownership.

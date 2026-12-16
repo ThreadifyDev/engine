@@ -7,39 +7,36 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/threadify/engine/tests/internal/enginetest"
 )
 
-func TestWebSocket_ExecutionSuccess_NotificationReceived(t *testing.T) {
+func TestSDKRPC_ExecutionSuccess_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsRecordRulebook(t, user, false)
+	rulebookName := rpcRecordRulebook(t, user, false)
 
-	conn := wsConnectAndAuth(t, user.ApiKey)
-	defer conn.Close()
+	client := grpcConnectAndAuth(t, user.ApiKey)
+	client.OpenWatch(t)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	subResp := client.Call(t, map[string]any{
 		"action":     "subscribe",
 		"stepName":   "stepA",
-		"eventTypes": []interface{}{"step.success"},
+		"eventTypes": []string{"step.success"},
 	})
-	subResp := enginetest.ReadWSWithTimeout(t, conn, 10*time.Second)
 	require.Equal(t, "success", subResp["status"])
 
 	// Give the server a moment to register the subscription.
 	time.Sleep(250 * time.Millisecond)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 	require.NotEmpty(t, threadID)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	recordResp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"stepName":   "stepA",
@@ -49,45 +46,30 @@ func TestWebSocket_ExecutionSuccess_NotificationReceived(t *testing.T) {
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-	deadline := time.Now().Add(15 * time.Second)
-	var recordResp map[string]interface{}
-	var notification map[string]interface{}
-	for recordResp == nil || notification == nil {
-		if time.Now().After(deadline) {
-			break
-		}
-		msg := enginetest.ReadWSWithTimeout(t, conn, time.Until(deadline))
-		if msg["action"] == "recordThreadEvent" {
-			recordResp = msg
-			continue
-		}
+	require.Equal(t, "success", recordResp["status"])
+	require.Equal(t, "recordThreadEvent", recordResp["action"])
+
+	notification := client.ReadPushUntil(t, 15*time.Second, func(msg map[string]any) bool {
 		if msg["action"] == "notification" {
-			payload, ok := msg["notification"].(map[string]interface{})
-			if !ok {
-				continue
-			}
-			if payload["threadId"] == threadID &&
+			if payload, ok := msg["notification"].(map[string]any); ok &&
+				payload["threadId"] == threadID &&
 				payload["stepName"] == "stepA" &&
 				payload["notificationType"] == "step.success" {
-				notification = msg
-				continue
+				return true
 			}
 		}
 		if ackToken, ok := msg["ackToken"].(string); ok && ackToken != "" {
-			enginetest.SendWSJSON(t, conn, map[string]interface{}{
+			_, _ = client.CallRaw(t.Context(), map[string]any{
 				"action":   "ack_notification",
 				"ackToken": ackToken,
 			})
 		}
-	}
-	require.NotNil(t, recordResp, "should receive recordThreadEvent response")
-	require.NotNil(t, notification, "should receive step.success notification")
-	require.Equal(t, "success", recordResp["status"])
-	require.Equal(t, "recordThreadEvent", recordResp["action"])
+		return false
+	})
 
 	time.Sleep(500 * time.Millisecond)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	_ = client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"stepName":   "stepB",
@@ -101,7 +83,7 @@ func TestWebSocket_ExecutionSuccess_NotificationReceived(t *testing.T) {
 	assert.Equal(t, "notification", notification["action"])
 	assert.NotEmpty(t, notification["ackToken"])
 
-	notifPayload, ok := notification["notification"].(map[string]interface{})
+	notifPayload, ok := notification["notification"].(map[string]any)
 	require.True(t, ok, "notification payload should be a map")
 
 	assert.Equal(t, threadID, notifPayload["threadId"])
@@ -115,44 +97,41 @@ func TestWebSocket_ExecutionSuccess_NotificationReceived(t *testing.T) {
 	assert.Contains(t, notifPayload["message"], "execution success")
 
 	if ackToken, ok := notification["ackToken"].(string); ok && ackToken != "" {
-		enginetest.SendWSJSON(t, conn, map[string]interface{}{
+		ackResp := client.Call(t, map[string]any{
 			"action":   "ack_notification",
 			"ackToken": ackToken,
 		})
-		ackResp := enginetest.ReadWSAction(t, conn, "ack_notification", 5*time.Second)
 		assert.Equal(t, "success", ackResp["status"])
 	}
 }
 
-func TestWebSocket_ExecutionFailed_NotificationReceived(t *testing.T) {
+func TestSDKRPC_ExecutionFailed_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsRecordRulebook(t, user, false)
+	rulebookName := rpcRecordRulebook(t, user, false)
 
-	conn := wsConnectAndAuth(t, user.ApiKey)
-	defer conn.Close()
+	client := grpcConnectAndAuth(t, user.ApiKey)
+	client.OpenWatch(t)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	subResp := client.Call(t, map[string]any{
 		"action":     "subscribe",
 		"stepName":   "stepA",
-		"eventTypes": []interface{}{"step.failed"},
+		"eventTypes": []string{"step.failed"},
 	})
-	subResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", subResp["status"])
 
 	time.Sleep(2 * time.Second)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 	require.NotEmpty(t, threadID)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	recordResp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"stepName":   "stepA",
@@ -162,15 +141,14 @@ func TestWebSocket_ExecutionFailed_NotificationReceived(t *testing.T) {
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-	recordResp := enginetest.ReadWSAction(t, conn, "recordThreadEvent", 10*time.Second)
 	require.Equal(t, "success", recordResp["status"])
 	require.Equal(t, "recordThreadEvent", recordResp["action"])
 
-	notification := enginetest.ReadWSUntil(t, conn, 10*time.Second, func(msg map[string]interface{}) bool {
+	notification := client.ReadPushUntil(t, 10*time.Second, func(msg map[string]any) bool {
 		if msg["action"] != "notification" {
 			return false
 		}
-		payload, ok := msg["notification"].(map[string]interface{})
+		payload, ok := msg["notification"].(map[string]any)
 		if !ok {
 			return false
 		}
@@ -180,7 +158,7 @@ func TestWebSocket_ExecutionFailed_NotificationReceived(t *testing.T) {
 	})
 
 	assert.Equal(t, "notification", notification["action"])
-	notifPayload, ok := notification["notification"].(map[string]interface{})
+	notifPayload, ok := notification["notification"].(map[string]any)
 	require.True(t, ok)
 
 	assert.Equal(t, threadID, notifPayload["threadId"])
@@ -194,44 +172,41 @@ func TestWebSocket_ExecutionFailed_NotificationReceived(t *testing.T) {
 	assert.Contains(t, notifPayload["message"], "execution failed")
 
 	if ackToken, ok := notification["ackToken"].(string); ok && ackToken != "" {
-		enginetest.SendWSJSON(t, conn, map[string]interface{}{
+		ackResp := client.Call(t, map[string]any{
 			"action":   "ack_notification",
 			"ackToken": ackToken,
 		})
-		ackResp := enginetest.ReadWSAction(t, conn, "ack_notification", 5*time.Second)
 		assert.Equal(t, "success", ackResp["status"])
 	}
 }
 
-func TestWebSocket_ValidationPassed_NotificationReceived(t *testing.T) {
+func TestSDKRPC_ValidationPassed_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsRecordRulebook(t, user, false)
+	rulebookName := rpcRecordRulebook(t, user, false)
 
-	conn := wsConnectAndAuth(t, user.ApiKey)
-	defer conn.Close()
+	client := grpcConnectAndAuth(t, user.ApiKey)
+	client.OpenWatch(t)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	subResp := client.Call(t, map[string]any{
 		"action":     "subscribe",
 		"stepName":   "stepA",
-		"eventTypes": []interface{}{"rule.passed"},
+		"eventTypes": []string{"rule.passed"},
 	})
-	subResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", subResp["status"])
 
 	time.Sleep(2 * time.Second)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 	require.NotEmpty(t, threadID)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	recordResp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"stepName":   "stepA",
@@ -241,15 +216,14 @@ func TestWebSocket_ValidationPassed_NotificationReceived(t *testing.T) {
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-	recordResp := enginetest.ReadWSAction(t, conn, "recordThreadEvent", 10*time.Second)
 	require.Equal(t, "success", recordResp["status"])
 	require.Equal(t, "recordThreadEvent", recordResp["action"])
 
-	notification := enginetest.ReadWSUntil(t, conn, 10*time.Second, func(msg map[string]interface{}) bool {
+	notification := client.ReadPushUntil(t, 10*time.Second, func(msg map[string]any) bool {
 		if msg["action"] != "notification" {
 			return false
 		}
-		payload, ok := msg["notification"].(map[string]interface{})
+		payload, ok := msg["notification"].(map[string]any)
 		if !ok {
 			return false
 		}
@@ -259,7 +233,7 @@ func TestWebSocket_ValidationPassed_NotificationReceived(t *testing.T) {
 	})
 
 	assert.Equal(t, "notification", notification["action"])
-	notifPayload, ok := notification["notification"].(map[string]interface{})
+	notifPayload, ok := notification["notification"].(map[string]any)
 	require.True(t, ok)
 
 	assert.Equal(t, threadID, notifPayload["threadId"])
@@ -273,57 +247,53 @@ func TestWebSocket_ValidationPassed_NotificationReceived(t *testing.T) {
 	assert.Contains(t, notifPayload["message"], "completed successfully")
 
 	if ackToken, ok := notification["ackToken"].(string); ok && ackToken != "" {
-		enginetest.SendWSJSON(t, conn, map[string]interface{}{
+		ackResp := client.Call(t, map[string]any{
 			"action":   "ack_notification",
 			"ackToken": ackToken,
 		})
-		ackResp := enginetest.ReadWSAction(t, conn, "ack_notification", 5*time.Second)
 		assert.Equal(t, "success", ackResp["status"])
 	}
 }
 
-func TestWebSocket_ThreadCancelled_NotificationReceived(t *testing.T) {
+func TestSDKRPC_ThreadCancelled_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsRecordRulebook(t, user, false)
+	rulebookName := rpcRecordRulebook(t, user, false)
 
-	conn := wsConnectAndAuth(t, user.ApiKey)
-	defer conn.Close()
+	client := grpcConnectAndAuth(t, user.ApiKey)
+	client.OpenWatch(t)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	subResp := client.Call(t, map[string]any{
 		"action":     "subscribe",
 		"stepName":   "global",
-		"eventTypes": []interface{}{"step.cancelled"},
+		"eventTypes": []string{"step.cancelled"},
 	})
-	subResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", subResp["status"])
 
 	time.Sleep(2 * time.Second)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 	require.NotEmpty(t, threadID)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	endResp := client.Call(t, map[string]any{
 		"action":   "threadEnd",
 		"threadId": threadID,
 		"status":   "cancelled",
 		"reason":   "test cancellation",
 	})
-	endResp := enginetest.ReadWSAction(t, conn, "threadEnd", 10*time.Second)
 	require.Equal(t, "success", endResp["status"])
 
-	notification := enginetest.ReadWSUntil(t, conn, 10*time.Second, func(msg map[string]interface{}) bool {
+	notification := client.ReadPushUntil(t, 10*time.Second, func(msg map[string]any) bool {
 		if msg["action"] != "notification" {
 			return false
 		}
-		payload, ok := msg["notification"].(map[string]interface{})
+		payload, ok := msg["notification"].(map[string]any)
 		if !ok {
 			return false
 		}
@@ -333,7 +303,7 @@ func TestWebSocket_ThreadCancelled_NotificationReceived(t *testing.T) {
 	})
 
 	assert.Equal(t, "notification", notification["action"])
-	notifPayload, ok := notification["notification"].(map[string]interface{})
+	notifPayload, ok := notification["notification"].(map[string]any)
 	require.True(t, ok)
 
 	assert.Equal(t, threadID, notifPayload["threadId"])
@@ -348,44 +318,41 @@ func TestWebSocket_ThreadCancelled_NotificationReceived(t *testing.T) {
 	assert.Contains(t, notifPayload["message"], "test cancellation")
 
 	if ackToken, ok := notification["ackToken"].(string); ok && ackToken != "" {
-		enginetest.SendWSJSON(t, conn, map[string]interface{}{
+		ackResp := client.Call(t, map[string]any{
 			"action":   "ack_notification",
 			"ackToken": ackToken,
 		})
-		ackResp := enginetest.ReadWSAction(t, conn, "ack_notification", 5*time.Second)
 		assert.Equal(t, "success", ackResp["status"])
 	}
 }
 
-func TestWebSocket_ThreadCompleted_NotificationReceived(t *testing.T) {
+func TestSDKRPC_ThreadCompleted_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsRecordRulebook(t, user, false)
+	rulebookName := rpcRecordRulebook(t, user, false)
 
-	conn := wsConnectAndAuth(t, user.ApiKey)
-	defer conn.Close()
+	client := grpcConnectAndAuth(t, user.ApiKey)
+	client.OpenWatch(t)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	subResp := client.Call(t, map[string]any{
 		"action":     "subscribe",
 		"stepName":   "stepB",
-		"eventTypes": []interface{}{"rule.passed"},
+		"eventTypes": []string{"rule.passed"},
 	})
-	subResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", subResp["status"])
 
 	time.Sleep(3 * time.Second)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 	require.NotEmpty(t, threadID)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	recordResp := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"stepName":   "stepA",
@@ -395,13 +362,12 @@ func TestWebSocket_ThreadCompleted_NotificationReceived(t *testing.T) {
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-	recordResp := enginetest.ReadWSAction(t, conn, "recordThreadEvent", 10*time.Second)
 	require.Equal(t, "success", recordResp["status"])
 	require.Equal(t, "recordThreadEvent", recordResp["action"])
 
 	time.Sleep(500 * time.Millisecond)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	recordResp2 := client.Call(t, map[string]any{
 		"action":     "recordThreadEvent",
 		"threadId":   threadID,
 		"stepName":   "stepB",
@@ -411,43 +377,31 @@ func TestWebSocket_ThreadCompleted_NotificationReceived(t *testing.T) {
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-	recordResp2 := enginetest.ReadWSAction(t, conn, "recordThreadEvent", 10*time.Second)
 	require.Equal(t, "success", recordResp2["status"])
 	require.Equal(t, "recordThreadEvent", recordResp2["action"])
 
-	deadline := time.Now().Add(8 * time.Second)
-	var notification map[string]interface{}
-	var notifPayload map[string]interface{}
-	for time.Now().Before(deadline) {
-		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-		var msg map[string]interface{}
-		err := conn.ReadJSON(&msg)
-		require.NoError(t, err, "should receive a notification")
-
-		if msg["action"] != "notification" {
-			continue
-		}
-		payload, ok := msg["notification"].(map[string]interface{})
-		if !ok {
-			continue
-		}
-		if payload["threadId"] == threadID &&
-			payload["stepName"] == "stepB" &&
-			payload["notificationType"] == "rule.passed" {
-			notification = msg
-			notifPayload = payload
-			break
+	notification := client.ReadPushUntil(t, 8*time.Second, func(msg map[string]any) bool {
+		if msg["action"] == "notification" {
+			if payload, ok := msg["notification"].(map[string]any); ok &&
+				payload["threadId"] == threadID &&
+				payload["stepName"] == "stepB" &&
+				payload["notificationType"] == "rule.passed" {
+				return true
+			}
 		}
 		if ackToken, ok := msg["ackToken"].(string); ok && ackToken != "" {
-			enginetest.SendWSJSON(t, conn, map[string]interface{}{
+			_, _ = client.CallRaw(t.Context(), map[string]any{
 				"action":   "ack_notification",
 				"ackToken": ackToken,
 			})
 		}
-	}
-	require.NotNil(t, notifPayload, "should have received rule.passed notification for stepB")
+		return false
+	})
 
 	assert.Equal(t, "notification", notification["action"])
+	notifPayload, ok := notification["notification"].(map[string]any)
+	require.True(t, ok, "should have received rule.passed notification for stepB")
+
 	assert.Equal(t, threadID, notifPayload["threadId"])
 	assert.Equal(t, "stepB", notifPayload["stepName"])
 	assert.Equal(t, "rule", notifPayload["source"])
@@ -463,29 +417,27 @@ func TestWebSocket_ThreadCompleted_NotificationReceived(t *testing.T) {
 	)
 
 	if ackToken, ok := notification["ackToken"].(string); ok && ackToken != "" {
-		enginetest.SendWSJSON(t, conn, map[string]interface{}{
+		ackResp := client.Call(t, map[string]any{
 			"action":   "ack_notification",
 			"ackToken": ackToken,
 		})
-		ackResp := enginetest.ReadWSAction(t, conn, "ack_notification", 5*time.Second)
 		assert.Equal(t, "success", ackResp["status"])
 	}
 }
 
-func TestWebSocket_RuleViolated_NotificationReceived(t *testing.T) {
+func TestSDKRPC_RuleViolated_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsTimeoutRulebook(t, user, "1s")
+	rulebookName := rpcTimeoutRulebook(t, user, "1s")
 
-	conn := wsConnectAndAuth(t, user.ApiKey)
-	defer conn.Close()
+	client := grpcConnectAndAuth(t, user.ApiKey)
+	client.OpenWatch(t)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	subResp := client.Call(t, map[string]any{
 		"action":     "subscribe",
 		"stepName":   "global",
-		"eventTypes": []interface{}{"rule.violated.timeout"},
+		"eventTypes": []string{"rule.violated.timeout"},
 	})
-	subResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", subResp["status"])
 
 	// Allow consumer filter update to propagate before starting the thread.
@@ -493,21 +445,20 @@ func TestWebSocket_RuleViolated_NotificationReceived(t *testing.T) {
 	// subscription is active and the test misses it.
 	time.Sleep(2 * time.Second)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	startResp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
-	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
 	require.Equal(t, "success", startResp["status"])
 	threadID := startResp["threadId"].(string)
 	require.NotEmpty(t, threadID)
 
-	notification := enginetest.ReadWSUntil(t, conn, 10*time.Second, func(msg map[string]interface{}) bool {
+	notification := client.ReadPushUntil(t, 10*time.Second, func(msg map[string]any) bool {
 		if msg["action"] != "notification" {
 			return false
 		}
-		payload, ok := msg["notification"].(map[string]interface{})
+		payload, ok := msg["notification"].(map[string]any)
 		if !ok {
 			return false
 		}
@@ -517,7 +468,7 @@ func TestWebSocket_RuleViolated_NotificationReceived(t *testing.T) {
 	})
 
 	assert.Equal(t, "notification", notification["action"])
-	notifPayload, ok := notification["notification"].(map[string]interface{})
+	notifPayload, ok := notification["notification"].(map[string]any)
 	require.True(t, ok)
 
 	assert.Equal(t, threadID, notifPayload["threadId"])
@@ -530,11 +481,10 @@ func TestWebSocket_RuleViolated_NotificationReceived(t *testing.T) {
 	assert.Contains(t, notifPayload["message"], "max_duration")
 
 	if ackToken, ok := notification["ackToken"].(string); ok && ackToken != "" {
-		enginetest.SendWSJSON(t, conn, map[string]interface{}{
+		ackResp := client.Call(t, map[string]any{
 			"action":   "ack_notification",
 			"ackToken": ackToken,
 		})
-		ackResp := enginetest.ReadWSAction(t, conn, "ack_notification", 5*time.Second)
 		assert.Equal(t, "success", ackResp["status"])
 	}
 }

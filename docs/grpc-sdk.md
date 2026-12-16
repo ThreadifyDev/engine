@@ -1,9 +1,9 @@
 # SDK gRPC transport
 
-Threadify supports native gRPC for the Node, Go, and Python SDKs and gRPC-Web
-for the browser SDK. Enable it explicitly when connecting. WebSocket remains
-the default during rollout, and the Engine continues serving existing clients.
-An RPC failure never silently switches transports or replays a write.
+Threadify uses native HTTP/2 gRPC for the Node, Go, and Python SDKs and
+gRPC-Web for the browser SDK. gRPC (`threadify.v1.ThreadifyService`) is the
+sole SDK transport—there is no WebSocket endpoint or fallback. An RPC failure
+never silently replays a write.
 
 The public thread, step, permission, wait, and notification APIs stay the same.
 Archived reads continue using GraphQL; in the browser those reads still require
@@ -20,7 +20,6 @@ const connection = await Threadify.connect(
   engineUrl,
   process.env.THREADIFY_API_KEY,
   'orders-service',
-  { transport: 'grpc' }
 );
 await connection.step('order:123', 'received', ctx => ctx.addContext({ orderId: '123' }));
 ```
@@ -29,7 +28,6 @@ Go:
 
 ```go
 connection, err := threadify.Connect(ctx, engineURL, apiKey,
-    threadify.WithGRPC(),
     threadify.WithServiceName("orders-service"),
 )
 if err != nil {
@@ -51,7 +49,6 @@ connection = await Threadify.connect(
     engine_url,
     api_key,
     service_name="orders-service",
-    transport="grpc",
 )
 try:
     async with connection.step("order:123", "received") as ctx:
@@ -66,7 +63,6 @@ Browser:
 import { ThreadifyBrowser } from '@threadify/sdk/browser';
 
 const connection = await ThreadifyBrowser.connect(engineUrl, {
-  transport: 'grpc', // Uses gRPC-Web in the browser.
   getAccessToken: async () => {
     const response = await fetch('/api/threadify/browser-token', {
       credentials: 'same-origin'
@@ -102,15 +98,15 @@ use separate unary methods. The current browser grant scope does not permit
 global notifications or job workers, so the browser only needs unary RPCs.
 
 Core request fields are protobuf types. Dynamic context and job values use
-protobuf `Struct`/`Value`. During this compatibility rollout, response and
-delivery details use `OperationResponse.data` to preserve existing SDK object
-shapes. This is not yet a fully typed protobuf response model.
+protobuf `Struct`/`Value`. Response and delivery details use
+`OperationResponse.data` to preserve existing SDK object shapes. This is not
+yet a fully typed protobuf response model.
 
 ## Deploy the transport
 
-The Engine serves RPCs on the same port as its existing HTTP API and WebSocket
-endpoint. Its RPC handler speaks native gRPC and gRPC-Web; a separate gRPC-Web
-translation proxy is not required.
+The Engine serves RPCs on the same port as its HTTP API, GraphQL, MCP, and
+embedded dashboard. Its RPC handler speaks native gRPC and gRPC-Web; a separate
+gRPC-Web translation proxy is not required.
 
 - Terminate public TLS at the ingress. Native clients require HTTP/2 both from
   client to ingress and from ingress to Engine. The Engine accepts cleartext
@@ -126,7 +122,7 @@ translation proxy is not required.
 - Forward the RPC service path, including any externally configured Engine
   base-path prefix. A proxy that mounts the Engine at `/threadify` must strip
   that prefix before forwarding `/threadify.v1.ThreadifyService/...` upstream,
-  just as it does for `/graphql` and `/threads`.
+  just as it does for `/graphql`.
 
 The RPC handler manages long response deadlines separately from ordinary HTTP
 routes. Engine shutdown stops accepting new sessions and closes active RPC
@@ -168,10 +164,10 @@ SDK's locked development dependencies, and Python with the pinned
 `threadify-sdk-python/.venv`. The script uses the Engine's pinned Go protobuf
 generator. SDK consumers use the shipped bindings and need no generators.
 
-SDK unit suites cover both the existing transport and RPC behavior. The Engine
-also has a standalone integration test using the real Node, Go, and Python
-packages and gRPC-Web requests. It checks shared thread identity, validation,
-cancellation, WebSocket interoperability, and browser grant restrictions.
+SDK unit suites cover RPC behavior and error handling. The Engine also has a
+standalone integration test using the real Node, Go, and Python packages and
+gRPC-Web requests. It checks shared thread identity, validation, cancellation,
+and browser grant restrictions.
 
 Build the Engine, then supply a disposable PostgreSQL instance explicitly:
 
@@ -192,10 +188,10 @@ same scenarios run through an HTTP/2 reverse proxy with a URL prefix, and a
 browser wait exceeds the ordinary HTTP server's 30-second write timeout.
 
 The broader feature suite runs the same feature scenarios through the real
-JavaScript, Go and Python SDKs, each over WebSocket and native gRPC, against the
-compiled Engine, PostgreSQL and NATS. The Go runs use the race detector. Domain
-features call public SDK methods, and assertions check persisted data as well
-as replies and callbacks:
+JavaScript, Go and Python SDKs over native gRPC against the compiled Engine,
+PostgreSQL and NATS. The Go runs use the race detector. Domain features call
+public SDK methods, and assertions check persisted data as well as replies and
+callbacks:
 
 ```sh
 THREADIFY_SMOKE_BINARY=/tmp/threadify-grpc-engine \
@@ -215,7 +211,7 @@ from pytest.
 
 | Feature | Coverage |
 | --- | --- |
-| Session connection, heartbeat, close | Real Engine on both transports; SDK failure and cancellation tests |
+| Session connection, heartbeat, close | Real Engine over native gRPC; SDK failure and cancellation tests |
 | Keyed creation/resume and legacy start | Real Engine; concurrent resumes keep one identity |
 | Record events and atomic keyed records | Real Engine; idempotency, metadata, substeps, null/false/numeric values and persisted reads |
 | Permission grants and validation | Real Engine; allow, deny, grant cancellation, passed/violated/failed results, exact event IDs, deadlines and aborts |
@@ -234,7 +230,9 @@ is tested. A real-browser matrix,
 production ingress/replica failover, and sustained load/soak tests remain rollout
 checks. Archived reads still use GraphQL.
 
-### Verification result — 12 December 2026
+### Verification result — 12 December 2026 (historical pre-removal parity)
+
+> Note: This verification log predates the removal of the legacy WebSocket endpoint; native gRPC and gRPC-Web are now the sole SDK transports.
 
 - All six real Engine feature runs passed: JavaScript, Go and Python, each on
   WebSocket and native gRPC (61.50 seconds for the complete live matrix).

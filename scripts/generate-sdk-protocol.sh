@@ -40,6 +40,8 @@ fi
 set --
 if [[ "$protocol_mode" == --check ]]; then set -- --check; fi
 PROTOC_GEN_GO="$protocol_tmp/protoc-gen-go" bash "$protocol_root/threadify-sdk-go/scripts/generate-proto.sh" "$@" "$protocol_schema"
+PROTOC_GEN_GO="$protocol_tmp/protoc-gen-go" bash "$protocol_root/threadify-cli/scripts/generate-proto.sh" "$@" "$protocol_schema"
+PROTOC_GEN_GO="$protocol_tmp/protoc-gen-go" bash "$protocol_root/threadify-cli/otel/scripts/generate-proto.sh" "$@" "$protocol_schema"
 "$protocol_python" "$protocol_root/threadify-sdk-python/scripts/generate_proto.py" "$@" "$protocol_schema"
 THREADIFY_PROTO_ROOT="$protocol_root/proto" node "$protocol_root/threadify-sdk/scripts/generate-grpc.js" "$@"
 printf 'SDK protocol %s completed.\n' "${protocol_mode:---generate}"

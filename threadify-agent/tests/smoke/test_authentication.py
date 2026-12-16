@@ -47,7 +47,7 @@ def _iter_routes(routes):
 
 
 def _live_store_from_client(client):
-    """Unwrap the live PurgingThreadifyStore instance owned by the smoke TestClient app."""
+    """Unwrap the live ThreadifySessions instance owned by the smoke TestClient app."""
     for route in _iter_routes(client.app.routes):
         if getattr(route, "path", None) == "/sessions/{session_id}" and "DELETE" in getattr(route, "methods", ()):
             closure = route.endpoint.__closure__ or ()
@@ -57,7 +57,7 @@ def _live_store_from_client(client):
                     if hasattr(obj, "_checkpoint_store") and obj._checkpoint_store is not None:
                         return obj._checkpoint_store
                     obj = getattr(obj, "_driver", None) or getattr(obj, "_inner", None)
-    raise AssertionError("Unable to locate live PurgingThreadifyStore on smoke TestClient")
+    raise AssertionError("Unable to locate live ThreadifySessions on smoke TestClient")
 
 
 def test_cli_api_key_ephemeral_visibility_and_delete_purges_durability(
@@ -507,9 +507,8 @@ def test_delete_session_while_parked_on_client_tool_cancels_immediately(
                                 id="call-parked-1",
                                 name="propose_code_change",
                                 args={
-                                    "path": "src/orders.ts",
                                     "summary": "Wrap step",
-                                    "edits": [{"old_text": "a", "new_text": "b"}],
+                                    "files": [{"path": "src/orders.ts", "edits": [{"old_text": "a", "new_text": "b"}]}],
                                 },
                             )
                         )
@@ -547,3 +546,16 @@ def test_delete_session_while_parked_on_client_tool_cancels_immediately(
     assert deleted.status_code == 204, deleted.text
     assert elapsed < 2.0, f"DELETE took {elapsed:.2f}s while parked on client tool"
     assert client.get(f"/sessions/{sid}", headers=cli_headers).status_code == 404
+
+    # Reusing the public session ID must not revive an unanswered action.
+    recreated = client.post("/sessions", json={"id": sid, "state": {}}, headers=cli_headers)
+    assert recreated.status_code == 201, recreated.text
+    try:
+        poll = client.get(f"/responses/{body['id']}", params={"sessionId": sid}, headers=cli_headers)
+        assert poll.status_code == 404, poll.text
+        late = client.post(
+            f"/client-tools/{body['requiredAction']['id']}", json={"output": "late"}, headers=cli_headers
+        )
+        assert late.status_code == 404, late.text
+    finally:
+        client.delete(f"/sessions/{sid}", headers=cli_headers)

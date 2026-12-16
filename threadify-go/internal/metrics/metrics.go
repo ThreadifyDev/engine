@@ -7,7 +7,7 @@ import (
 
 // Engine Metrics
 var (
-	// HTTP/WebSocket Metrics
+	// HTTP/gRPC SDK Metrics
 	RequestsTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "threadify_requests_total",
@@ -25,11 +25,11 @@ var (
 		[]string{"action"},
 	)
 
-	// WebSocket Connection Metrics
+	// gRPC SDK Session Metrics
 	ActiveConnections = promauto.NewGauge(
 		prometheus.GaugeOpts{
 			Name: "threadify_active_connections",
-			Help: "Number of active WebSocket connections",
+			Help: "Number of active gRPC SDK sessions",
 		},
 	)
 

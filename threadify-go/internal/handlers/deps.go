@@ -130,17 +130,17 @@ func WithAuthContext(ids AuthIDs) gin.HandlerFunc {
 	}
 }
 
-type MockWSConnection struct {
+type MockSDKConnection struct {
 	LastMessage interface{}
 	WriteErr    error
 }
 
-func (m *MockWSConnection) WriteJSON(v interface{}) error {
+func (m *MockSDKConnection) WriteJSON(v interface{}) error {
 	m.LastMessage = v
 	return m.WriteErr
 }
 
-type MockWSMutex struct{}
+type MockSDKMutex struct{}
 
-func (m *MockWSMutex) Lock()   {}
-func (m *MockWSMutex) Unlock() {}
+func (m *MockSDKMutex) Lock()   {}
+func (m *MockSDKMutex) Unlock() {}

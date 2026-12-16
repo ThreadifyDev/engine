@@ -55,7 +55,7 @@ services:
   #   image: intelligence/th-engine:latest
   #   container_name: th-engine
   #   ports:
-  #     - '8082:8081'  # GraphQL/WebSocket (host:container)
+  #     - '8082:8081'  # GraphQL/gRPC (host:container)
   #     - '6060:6060'  # pprof
   #   volumes:
   #     - './threadify-go/config:/app/config:ro'

@@ -56,6 +56,13 @@ def _make_llm_request(tool_names: list[str], *, model: str = "openai/default-mod
     return req
 
 
+def test_surface_policy_covers_all_registered_client_tools(tools):
+    policy = _load_lifecycle("surface_policy")
+    assert policy.CLI_ONLY_TOOLS | policy.BROWSER_CLIENT_TOOLS | {"ask_question"} == {
+        name for name, tool in tools.items() if getattr(tool, "__harnest_client_tool__", False)
+    }
+
+
 def test_cli_client_tools_are_discovered_with_expected_signatures(tools):
     expected = {
         "repo_list_files": ("path", "pattern", "limit"),
@@ -63,7 +70,7 @@ def test_cli_client_tools_are_discovered_with_expected_signatures(tools):
         "repo_read_file": ("path", "start_line", "end_line"),
         "test_rulebook_draft": ("name", "source", "since", "limit"),
         "propose_rulebook": ("name", "source", "summary", "path"),
-        "propose_code_change": ("path", "summary", "edits", "new_content"),
+        "propose_code_change": ("summary", "files"),
     }
     for name, params in expected.items():
         assert name in tools
@@ -406,8 +413,6 @@ def test_surface_policy_cli_disables_browser_tools_injects_directive_and_overrid
 
 
 def test_surface_policy_durable_recovery_and_anti_spoofing(tmp_path, monkeypatch):
-    from harnest.store import MemoryStore
-
     policy_mod = _load_lifecycle("surface_policy")
     storage_mod = _load_lifecycle("storage")
     plugin = policy_mod.SurfacePolicyPlugin()
@@ -423,7 +428,7 @@ def test_surface_policy_durable_recovery_and_anti_spoofing(tmp_path, monkeypatch
     monkeypatch.setenv("THREADIFY_CONFIG_PATH", str(custom_cfg))
 
     async def exercise():
-        wrapped = storage_mod.PurgingThreadifyStore(MemoryStore())
+        wrapped = storage_mod.ThreadifyMemoryStore()
         await wrapped.start()
         try:
             # Browser session attempting to forge reserved keys must have them stripped
@@ -481,156 +486,86 @@ def test_surface_policy_durable_recovery_and_anti_spoofing(tmp_path, monkeypatch
     asyncio.run(exercise())
 
 
-def test_surface_policy_defers_client_tools_until_sibling_server_tools_finish():
+def test_cli_auto_approve_disables_ask_question_and_adds_directive():
+    """CLI --auto sessions strip ask_question and instruct the agent not to ask."""
     policy_mod = _load_lifecycle("surface_policy")
     plugin = policy_mod.SurfacePolicyPlugin()
-
-    def _event(calls, *, partial=False):
-        return SimpleNamespace(partial=partial, get_function_calls=lambda: calls)
-
-    def _inv(inv_id, state=None):
-        return SimpleNamespace(invocation_id=inv_id, session=SimpleNamespace(state=state or {}))
-
-    def _tctx(inv_id, call_id, state=None):
-        return SimpleNamespace(invocation_id=inv_id, function_call_id=call_id, state=state or {})
-
+    all_tools = [
+        *sorted(policy_mod.CLI_ONLY_TOOLS),
+        *sorted(policy_mod.BROWSER_ONLY_TOOLS),
+        "ask_question",
+        "list_rulebooks",
+    ]
     cli_principal = AuthPrincipal(
-        user_id="acme:c1", claims={"company_id": "acme", "client_surface": "cli"}
+        user_id="acme:cli-user",
+        claims={"threadify_user_id": "cli-user", "company_id": "acme", "client_surface": "cli"},
+    )
+    class _AdkStateWrapper:
+        """Non-Mapping wrapper matching google.adk.sessions.State."""
+
+        def __init__(self, data: dict[str, Any]):
+            self._data = data
+
+        def get(self, key: str, default: Any = None) -> Any:
+            return self._data.get(key, default)
+
+        def to_dict(self) -> dict[str, Any]:
+            return dict(self._data)
+
+    auto_ctx = SimpleNamespace(
+        state=_AdkStateWrapper({"source": "threadify-cli", "ephemeral": True, "auto_approve": True})
     )
 
-    async def exercise():
-        with _activate_authenticated_principal(cli_principal):
-            # 1. Partial streaming events are ignored and create no barriers
-            await plugin.on_event_callback(
-                invocation_context=_inv("inv-partial"),
-                event=_event(
-                    [
-                        SimpleNamespace(id="c1", name="repo_read_file"),
-                        SimpleNamespace(id="s1", name="list_rulebooks"),
-                    ],
-                    partial=True,
-                ),
+    with _activate_authenticated_principal(cli_principal):
+        req = _make_llm_request(all_tools, model="openai/default-m", system_instruction="Base")
+        asyncio.run(plugin.before_model_callback(callback_context=auto_ctx, llm_request=req))
+        decl_names = {d.name for d in req.config.tools[0].function_declarations}
+        assert "ask_question" not in req.tools_dict
+        assert "ask_question" not in decl_names
+        assert policy_mod.CLI_ONLY_TOOLS.issubset(decl_names)
+        assert "Auto-Approve Mode (--auto)" in req.config.system_instruction
+        assert "do NOT apply edits or write files" in req.config.system_instruction
+
+        blocked = asyncio.run(
+            plugin.before_tool_callback(
+                tool=SimpleNamespace(name="ask_question"),
+                tool_args={"question": "Which step?"},
+                tool_context=auto_ctx,
             )
-            assert not plugin._client_barriers
-            assert not plugin._server_barriers
-
-            # 2. Mixed batch with 2 parallel server tools + 1 client tool + 1 disabled browser tool
-            order: list[str] = []
-            inv = _inv("inv-1")
-            await plugin.on_event_callback(
-                invocation_context=inv,
-                event=_event(
-                    [
-                        SimpleNamespace(id="fc-read", name="repo_read_file"),
-                        SimpleNamespace(id="fc-list", name="list_rulebooks"),
-                        SimpleNamespace(id="fc-search", name="search_threads"),
-                        SimpleNamespace(id="fc-disabled", name="preview_draft"),
-                    ]
-                ),
-            )
-
-            # Disabled browser client tool fails fast without waiting on server tools
-            disabled_res = await plugin.before_tool_callback(
-                tool=SimpleNamespace(name="preview_draft"),
-                tool_args={},
-                tool_context=_tctx("inv-1", "fc-disabled"),
-            )
-            assert disabled_res == {
-                "ok": False,
-                "error": "Tool 'preview_draft' is not available on this client surface.",
-            }
-
-            server_1_release = asyncio.Event()
-            server_2_release = asyncio.Event()
-
-            async def run_client():
-                order.append("client_enter")
-                res = await plugin.before_tool_callback(
-                    tool=SimpleNamespace(name="repo_read_file"),
-                    tool_args={},
-                    tool_context=_tctx("inv-1", "fc-read"),
-                )
-                assert res is None
-                order.append("client_unblocked")
-
-            async def run_server(name, call_id, gate, *, fail=False):
-                tctx = _tctx("inv-1", call_id)
-                assert await plugin.before_tool_callback(
-                    tool=SimpleNamespace(name=name), tool_args={}, tool_context=tctx
-                ) is None
-                order.append(f"{name}_started")
-                await gate.wait()
-                order.append(f"{name}_done")
-                if fail:
-                    assert await plugin.on_tool_error_callback(
-                        tool=SimpleNamespace(name=name),
-                        tool_args={},
-                        tool_context=tctx,
-                        error=RuntimeError("boom"),
-                    ) is None
-                else:
-                    assert await plugin.after_tool_callback(
-                        tool=SimpleNamespace(name=name),
-                        tool_args={},
-                        tool_context=tctx,
-                        result={"data": {}},
-                    ) is None
-
-            client_task = asyncio.create_task(run_client())
-            s1_task = asyncio.create_task(run_server("list_rulebooks", "fc-list", server_1_release))
-            s2_task = asyncio.create_task(
-                run_server("search_threads", "fc-search", server_2_release, fail=True)
-            )
-
-            await asyncio.sleep(0.02)
-            assert "client_enter" in order
-            assert "list_rulebooks_started" in order
-            assert "search_threads_started" in order
-            assert "client_unblocked" not in order
-
-            # First server tool finishes; client still waits for second
-            server_1_release.set()
-            await s1_task
-            await asyncio.sleep(0.02)
-            assert "client_unblocked" not in order
-
-            # Second server tool errors (on_tool_error_callback); client immediately unblocks
-            server_2_release.set()
-            await s2_task
-            await asyncio.wait_for(client_task, timeout=1.0)
-            assert order[-1] == "client_unblocked"
-
-            # All barrier tables are cleaned up once the batch completes
-            assert not plugin._client_barriers
-            assert not plugin._server_barriers
-            assert not plugin._invocation_barriers
-
-            # 3. Run cleanup (on_run_error_callback / after_run_callback) releases stuck barriers
-            inv_err = _inv("inv-err")
-            await plugin.on_event_callback(
-                invocation_context=inv_err,
-                event=_event(
-                    [
-                        SimpleNamespace(id="c-err", name="repo_read_file"),
-                        SimpleNamespace(id="s-err", name="list_rulebooks"),
-                    ]
-                ),
-            )
-            waiting = asyncio.create_task(
+        )
+        assert blocked == {
+            "ok": False,
+            "error": "Tool 'ask_question' is not available on this client surface.",
+        }
+        assert (
+            asyncio.run(
                 plugin.before_tool_callback(
-                    tool=SimpleNamespace(name="repo_read_file"),
+                    tool=SimpleNamespace(name="propose_code_change"),
                     tool_args={},
-                    tool_context=_tctx("inv-err", "c-err"),
+                    tool_context=auto_ctx,
                 )
             )
-            await asyncio.sleep(0.01)
-            assert not waiting.done()
-            await plugin.on_run_error_callback(
-                invocation_context=inv_err, error=RuntimeError("aborted")
-            )
-            await asyncio.wait_for(waiting, timeout=1.0)
-            assert not plugin._client_barriers
-            assert not plugin._server_barriers
-            assert not plugin._invocation_barriers
+            is None
+        )
 
-    asyncio.run(exercise())
+    # Browser sessions must NOT disable ask_question or get CLI auto-approve directives even if state carries auto_approve.
+    browser_principal = AuthPrincipal(
+        user_id="acme:browser-user",
+        claims={"threadify_user_id": "browser-user", "company_id": "acme", "client_surface": "browser"},
+    )
+    with _activate_authenticated_principal(browser_principal):
+        req = _make_llm_request(all_tools, model="openai/default-m", system_instruction="Base")
+        asyncio.run(plugin.before_model_callback(callback_context=auto_ctx, llm_request=req))
+        decl_names = {d.name for d in req.config.tools[0].function_declarations}
+        assert "ask_question" in decl_names
+        assert "Auto-Approve Mode" not in req.config.system_instruction
+        assert (
+            asyncio.run(
+                plugin.before_tool_callback(
+                    tool=SimpleNamespace(name="ask_question"),
+                    tool_args={},
+                    tool_context=auto_ctx,
+                )
+            )
+            is None
+        )

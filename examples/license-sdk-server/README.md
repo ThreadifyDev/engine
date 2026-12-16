@@ -38,13 +38,13 @@ Archival is asynchronous; the final query can briefly return 404 before data is 
 
 ## Errors and recovery
 
-The SDK rejects pending operations when their WebSocket closes. Recognized Engine policy close reasons retain useful codes and statuses: allowance exceeded → 429, unavailable license/accounting → 503. Other transport failures report 502. HTTP GraphQL failures retain their upstream status. On the next explicit request, the demo reconnects if necessary.
+The SDK rejects pending operations when the Engine returns a gRPC error or closes the stream. Recognized Engine gRPC policy errors map to stable application codes and HTTP statuses: allowance exceeded (`RESOURCE_EXHAUSTED` / `THREADIFY_ALLOWANCE_EXCEEDED`) → 429, unavailable license (`PERMISSION_DENIED` / `THREADIFY_LICENSE_UNAVAILABLE`) or accounting (`UNAVAILABLE` / `THREADIFY_ACCOUNTING_UNAVAILABLE`) → 503. Other transport failures report 502. HTTP GraphQL failures retain their upstream status. On the next explicit request, the demo reconnects if necessary.
 
-**Mutations are never automatically retried.** An output allowance can prevent delivery of an acknowledgement after the mutation has already happened. A closed transport reports `outcome: "not_acknowledged"`; inspect persisted state before retrying. Step idempotency keys are useful for this reconciliation.
+**Mutations are never automatically retried.** An output allowance can prevent delivery of an acknowledgement after the mutation has already happened. A failed or closed gRPC transport reports `outcome: "not_acknowledged"`; inspect persisted state before retrying. Step idempotency keys are useful for this reconciliation.
 
 ## Tests
 
-`npm test` runs the SDK error regressions, including pending create/step/complete cancellation, explicit close reasons, denied HTTP upgrade, early close before authentication acknowledgement, GraphQL 429, and successful response handling.
+`npm test` runs the SDK error regressions, including pending create/step/complete cancellation, explicit policy errors, gRPC quota/license denials (`RESOURCE_EXHAUSTED` / `PERMISSION_DENIED`), early `Watch` stream close before ready acknowledgement, GraphQL 429, and successful response handling.
 
 `npm run test:live` starts a real Node HTTP server and drives it through the SDK against an isolated compiled Engine and the retained Registry handler fixture. Supply:
 
@@ -52,6 +52,6 @@ The SDK rejects pending operations when their WebSocket closes. Recognized Engin
 - `REGISTRY_CONTROL_URL`, `REGISTRY_CONTROL_TOKEN`, `REGISTRY_ACCOUNT_ID`
 - `THREADIFY_TEST_DATABASE_URL` — explicitly disposable Engine PostgreSQL database; `psql` is used only for assertions.
 
-Sync and publish an `sdk_customer` entity profile (`threadify profile sync --publish`) in that Engine account before running. The live test checks lifecycle persistence, three zero and positive finite input/output bandwidth and incoming request rate tests over SDK WebSocket and GraphQL, input rejection without thread creation, profile limits and upgrades, explicit suspension/revocation, a 128 KiB input/output check under the incoming rate, a six-read burst producing twelve SDK GraphQL responses without an outgoing rate limit, and continued operation during Registry heartbeat outages under a finite monthly bandwidth allowance followed by refreshed limits on recovery. Only incoming requests are rate limited. Outgoing messages remain usage telemetry and consume monthly output bandwidth, with no outgoing rate ceiling or per-second byte limits. Test fixture timing is one-second heartbeat/three-second advertised freshness. Production heartbeat timing is unchanged.
+Sync and publish an `sdk_customer` entity profile (`threadify profile sync --publish`) in that Engine account before running. The live test checks lifecycle persistence, three zero and positive finite input/output bandwidth and incoming request rate tests over SDK gRPC and GraphQL, input rejection without thread creation, profile limits and upgrades, explicit suspension/revocation, a 128 KiB input/output check under the incoming rate, a six-read burst producing twelve SDK GraphQL responses without an outgoing rate limit, and continued operation during Registry heartbeat outages under a finite monthly bandwidth allowance followed by refreshed limits on recovery. Only incoming requests are rate limited. Outgoing messages remain usage telemetry and consume monthly output bandwidth, with no outgoing rate ceiling or per-second byte limits. Test fixture timing is one-second heartbeat/three-second advertised freshness. Production heartbeat timing is unchanged.
 
 These tests cover the listed licensing paths; they do not claim every combination of all license features or production load behavior is tested. The existing local Registry at port 59903 is separate and is not modified by this test.

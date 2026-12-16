@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -30,23 +28,18 @@ module.exports = rulebook(%q, [
   }),
 ]);`, rulebookName)
 	request("POST", "/v1/rulebooks", source, 200)
-	connect := func() *websocket.Conn {
+	connect := func() *grpcTestClient {
 		t.Helper()
-		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(baseURL, "http")+"/threads", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		referenceSmokeSend(t, ws, "connect", map[string]any{"apiKey": apiKey, "serviceName": "reference-smoke"}, "success")
-		return ws
+		return connectGRPCTestClient(t, baseURL, apiKey, "reference-smoke")
 	}
-	ws := connect()
-	defer ws.Close()
+	rpc := connect()
+	defer rpc.Close()
 	start := func() string {
-		return referenceSmokeSend(t, ws, "startThread", map[string]any{"rulebookName": rulebookName + ":1", "role": "carrier"}, "success")["threadId"].(string)
+		return rpc.MustSend(t, "startThread", map[string]any{"rulebookName": rulebookName + ":1", "role": "carrier"}, "success")["threadId"].(string)
 	}
 	a, b, c := start(), start(), start()
 	record := func(thread, key, status string, content map[string]string) {
-		referenceSmokeSend(t, ws, "recordThreadEvent", map[string]any{"threadId": thread, "stepName": "order_shipped", "status": status, "startedAt": "2000-01-01T00:00:00Z", "finishedAt": "2000-01-01T00:00:00Z", "idempotencyKey": key, "context": content}, "success")
+		rpc.MustSend(t, "recordThreadEvent", map[string]any{"threadId": thread, "stepName": "order_shipped", "status": status, "startedAt": "2000-01-01T00:00:00Z", "finishedAt": "2000-01-01T00:00:00Z", "idempotencyKey": key, "context": content}, "success")
 	}
 	waitContent := func(thread string, want map[string]string) {
 		t.Helper()
@@ -82,18 +75,18 @@ module.exports = rulebook(%q, [
 	waitContent(c, map[string]string{})
 	return func() {
 		t.Helper()
-		ws := connect()
-		defer ws.Close()
+		rpc := connect()
+		defer rpc.Close()
 		// Rejoin existing threads after reconnect before exercising their write permissions.
 		for _, thread := range []string{a, b, c} {
-			referenceSmokeSend(t, ws, "joinThread", map[string]any{"threadId": thread, "role": "carrier"}, "success")
+			rpc.MustSend(t, "joinThread", map[string]any{"threadId": thread, "role": "carrier"}, "success")
 		}
 		for i, tc := range []struct{ thread, value, want string }{
 			{a, "OLD", "violated"}, {a, "FAILED", "violated"}, {a, "OTHER", "violated"},
 			{c, "OLDER", "violated"}, {a, "NEW", "passed"}, {b, "OTHER", "passed"},
 		} {
 			now := time.Now().UTC().Format(time.RFC3339Nano)
-			result := referenceSmokeSend(t, ws, "recordThreadEvent", map[string]any{
+			result := rpc.MustSend(t, "recordThreadEvent", map[string]any{
 				"threadId": tc.thread, "stepName": "delivery_confirmed", "status": "success",
 				"startedAt": now, "finishedAt": now, "idempotencyKey": fmt.Sprintf("delivery-%d", i),
 				"context": map[string]string{"tracking_number": tc.value}, "waitFor": true,
@@ -103,28 +96,5 @@ module.exports = rulebook(%q, [
 				t.Fatalf("delivery %d: wanted %s, got %v", i, tc.want, result)
 			}
 		}
-	}
-}
-
-// Skip notifications while waiting for the response to one explicitly submitted action.
-func referenceSmokeSend(t *testing.T, ws *websocket.Conn, action string, payload map[string]any, want string) map[string]any {
-	t.Helper()
-	payload["action"] = action
-	if err := ws.WriteJSON(payload); err != nil {
-		t.Fatal(err)
-	}
-	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-	for {
-		var result map[string]any
-		if err := ws.ReadJSON(&result); err != nil {
-			t.Fatal(err)
-		}
-		if result["action"] != action {
-			continue
-		}
-		if result["status"] != want {
-			t.Fatalf("%s: wanted %s, got %v", action, want, result)
-		}
-		return result
 	}
 }

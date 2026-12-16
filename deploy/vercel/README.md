@@ -41,5 +41,5 @@ Pin a specific Engine version by changing `ARG THREADIFY_ENGINE_VERSION` in [Doc
 
 ## Notes
 
-- **Scale-to-zero & persistent state:** Vercel Containers run as stateless Fluid Compute instances without a persistent `/data` disk. For always-on WebSocket subscribers, embedded JetStream persistence, and zero cold starts, use [Hostlier](../hostlier/README.md) or [Coolify](../coolify/README.md) on your VPS (or connect an external NATS JetStream cluster via `NATS_MODE=external` and `NATS_URL`).
+- **Scale-to-zero & persistent state:** Vercel Containers run as stateless Fluid Compute instances without a persistent `/data` disk. For always-on gRPC Watch subscribers, embedded JetStream persistence, and zero cold starts, use [Hostlier](../hostlier/README.md) or [Coolify](../coolify/README.md) on your VPS (or connect an external NATS JetStream cluster via `NATS_MODE=external` and `NATS_URL`).
 - **Signing keys:** Threadify automatically generates hybrid post-quantum Ed25519 + ML-DSA-65 signing keys stored in PostgreSQL and publishes public keys at `/.well-known/threadify-keys.json`. If you set `THREADIFY_SIGNING_MASTER_KEY`, retain the same value across redeployments.

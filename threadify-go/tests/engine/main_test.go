@@ -89,7 +89,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	httpc = enginetest.NewHTTPClient(engineApp.BaseURL, engineApp.WSURL, engineApp.Client)
+	httpc = enginetest.NewHTTPClient(engineApp.BaseURL, engineApp.Client)
 
 	code := m.Run()
 

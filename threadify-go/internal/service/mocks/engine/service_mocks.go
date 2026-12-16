@@ -972,7 +972,7 @@ func (mr *MockNotificationRouterMockRecorder) HandleAck(ackToken interface{}) *g
 }
 
 // HandleConnect mocks base method.
-func (m *MockNotificationRouter) HandleConnect(sessionID, ownerID string, maxInFlight int, conn domain.WSConnection, connMutex domain.WSMutex) error {
+func (m *MockNotificationRouter) HandleConnect(sessionID, ownerID string, maxInFlight int, conn domain.SDKConnection, connMutex domain.SDKMutex) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "HandleConnect", sessionID, ownerID, maxInFlight, conn, connMutex)
 	ret0, _ := ret[0].(error)
@@ -1197,31 +1197,31 @@ func (mr *MockRBACLoaderMockRecorder) GetRolesByLevel(level interface{}) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetRolesByLevel", reflect.TypeOf((*MockRBACLoader)(nil).GetRolesByLevel), level)
 }
 
-// MockWSConnection is a mock of WSConnection interface.
-type MockWSConnection struct {
+// MockSDKConnection is a mock of SDKConnection interface.
+type MockSDKConnection struct {
 	ctrl     *gomock.Controller
-	recorder *MockWSConnectionMockRecorder
+	recorder *MockSDKConnectionMockRecorder
 }
 
-// MockWSConnectionMockRecorder is the mock recorder for MockWSConnection.
-type MockWSConnectionMockRecorder struct {
-	mock *MockWSConnection
+// MockSDKConnectionMockRecorder is the mock recorder for MockSDKConnection.
+type MockSDKConnectionMockRecorder struct {
+	mock *MockSDKConnection
 }
 
-// NewMockWSConnection creates a new mock instance.
-func NewMockWSConnection(ctrl *gomock.Controller) *MockWSConnection {
-	mock := &MockWSConnection{ctrl: ctrl}
-	mock.recorder = &MockWSConnectionMockRecorder{mock}
+// NewMockSDKConnection creates a new mock instance.
+func NewMockSDKConnection(ctrl *gomock.Controller) *MockSDKConnection {
+	mock := &MockSDKConnection{ctrl: ctrl}
+	mock.recorder = &MockSDKConnectionMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockWSConnection) EXPECT() *MockWSConnectionMockRecorder {
+func (m *MockSDKConnection) EXPECT() *MockSDKConnectionMockRecorder {
 	return m.recorder
 }
 
 // WriteJSON mocks base method.
-func (m *MockWSConnection) WriteJSON(v interface{}) error {
+func (m *MockSDKConnection) WriteJSON(v interface{}) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "WriteJSON", v)
 	ret0, _ := ret[0].(error)
@@ -1229,54 +1229,54 @@ func (m *MockWSConnection) WriteJSON(v interface{}) error {
 }
 
 // WriteJSON indicates an expected call of WriteJSON.
-func (mr *MockWSConnectionMockRecorder) WriteJSON(v interface{}) *gomock.Call {
+func (mr *MockSDKConnectionMockRecorder) WriteJSON(v interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WriteJSON", reflect.TypeOf((*MockWSConnection)(nil).WriteJSON), v)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WriteJSON", reflect.TypeOf((*MockSDKConnection)(nil).WriteJSON), v)
 }
 
-// MockWSMutex is a mock of WSMutex interface.
-type MockWSMutex struct {
+// MockSDKMutex is a mock of SDKMutex interface.
+type MockSDKMutex struct {
 	ctrl     *gomock.Controller
-	recorder *MockWSMutexMockRecorder
+	recorder *MockSDKMutexMockRecorder
 }
 
-// MockWSMutexMockRecorder is the mock recorder for MockWSMutex.
-type MockWSMutexMockRecorder struct {
-	mock *MockWSMutex
+// MockSDKMutexMockRecorder is the mock recorder for MockSDKMutex.
+type MockSDKMutexMockRecorder struct {
+	mock *MockSDKMutex
 }
 
-// NewMockWSMutex creates a new mock instance.
-func NewMockWSMutex(ctrl *gomock.Controller) *MockWSMutex {
-	mock := &MockWSMutex{ctrl: ctrl}
-	mock.recorder = &MockWSMutexMockRecorder{mock}
+// NewMockSDKMutex creates a new mock instance.
+func NewMockSDKMutex(ctrl *gomock.Controller) *MockSDKMutex {
+	mock := &MockSDKMutex{ctrl: ctrl}
+	mock.recorder = &MockSDKMutexMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockWSMutex) EXPECT() *MockWSMutexMockRecorder {
+func (m *MockSDKMutex) EXPECT() *MockSDKMutexMockRecorder {
 	return m.recorder
 }
 
 // Lock mocks base method.
-func (m *MockWSMutex) Lock() {
+func (m *MockSDKMutex) Lock() {
 	m.ctrl.T.Helper()
 	m.ctrl.Call(m, "Lock")
 }
 
 // Lock indicates an expected call of Lock.
-func (mr *MockWSMutexMockRecorder) Lock() *gomock.Call {
+func (mr *MockSDKMutexMockRecorder) Lock() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Lock", reflect.TypeOf((*MockWSMutex)(nil).Lock))
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Lock", reflect.TypeOf((*MockSDKMutex)(nil).Lock))
 }
 
 // Unlock mocks base method.
-func (m *MockWSMutex) Unlock() {
+func (m *MockSDKMutex) Unlock() {
 	m.ctrl.T.Helper()
 	m.ctrl.Call(m, "Unlock")
 }
 
 // Unlock indicates an expected call of Unlock.
-func (mr *MockWSMutexMockRecorder) Unlock() *gomock.Call {
+func (mr *MockSDKMutexMockRecorder) Unlock() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Unlock", reflect.TypeOf((*MockWSMutex)(nil).Unlock))
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Unlock", reflect.TypeOf((*MockSDKMutex)(nil).Unlock))
 }

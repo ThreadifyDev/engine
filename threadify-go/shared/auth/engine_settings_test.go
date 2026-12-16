@@ -20,7 +20,8 @@ func TestEnginePublicURLPersistenceAndScope(t *testing.T) {
 	require.Equal(t, "config", setting.Source)
 	require.Equal(t, configured, setting.PublicURL)
 	require.Zero(t, setting.ThreadRetentionDays)
-	require.Equal(t, "wss://config.example.test/threads", setting.Endpoints["websocket"])
+	require.Equal(t, configured, setting.Endpoints["grpc"])
+	require.NotContains(t, setting.Endpoints, "websocket")
 	require.NoError(t, s.changeEngineURL(ctx, owner, "https://public.example.test/threadify/", false))
 	require.NoError(t, s.changeThreadRetention(ctx, owner, 30))
 	// Recreate the service against the same DB, as a restart or another replica would.
@@ -31,6 +32,8 @@ func TestEnginePublicURLPersistenceAndScope(t *testing.T) {
 	require.Equal(t, "ui", setting.Source)
 	require.Equal(t, 30, setting.ThreadRetentionDays)
 	require.NotContains(t, setting.Endpoints, "otel")
+	require.NotContains(t, setting.Endpoints, "websocket")
+	require.Equal(t, "https://public.example.test/threadify", setting.Endpoints["grpc"])
 	require.Equal(t, "https://public.example.test/threadify/mcp", setting.Endpoints["mcp"])
 	other := *owner
 	other.CompanyID = "other"

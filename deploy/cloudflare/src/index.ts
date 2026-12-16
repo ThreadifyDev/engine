@@ -75,7 +75,7 @@ export class ThreadifyEngineContainer extends Container<Env> {
 }
 
 export default {
-  /** Validates required Engine secrets and forwards HTTP/WebSocket traffic to the singleton container. */
+  /** Validates required Engine secrets and forwards HTTP/gRPC traffic to the singleton container. */
   async fetch(request: Request, env: Env): Promise<Response> {
     const missing = missingRequiredSecrets(env);
     // Surface missing secret names clearly without leaking values or starting an unconfigured Engine.

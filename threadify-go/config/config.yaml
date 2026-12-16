@@ -1,5 +1,5 @@
 # Local development Engine configuration.
-# Internal defaults (embedded NATS, archiver, WebSocket, cache, notification scopes)
+# Internal defaults (embedded NATS, archiver, gRPC, cache, notification scopes)
 # are built into the Engine and only need to be specified when overriding.
 server:
   host: 0.0.0.0

@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 )
@@ -27,7 +26,7 @@ import (
 // supplied disposable infrastructure. The Engine is a separately compiled
 // process; Registry control changes real product plans/status through its fixture.
 // The fixture may accelerate heartbeat/grace to 1s/3s; authentication, product
-// handlers, usage persistence, and all Engine HTTP/WS behavior remain real.
+// handlers, usage persistence, and all Engine HTTP/gRPC behavior remain real.
 func TestLiveRegistryFailureScenarios(t *testing.T) {
 	names := []string{"BINARY", "POSTGRES_URL", "REGISTRY_URL", "CONTROL_URL", "CONTROL_TOKEN", "ACCOUNT_ID", "LICENSE_KEY"}
 	env := map[string]string{}
@@ -288,60 +287,35 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 			return got == value
 		})
 	}
-	sendWS := func(conn *websocket.Conn, action string, payload map[string]any) map[string]any {
+	sendRPC := func(conn *grpcTestClient, action string, payload map[string]any) map[string]any {
 		t.Helper()
-		payload["action"] = action
-		if e := conn.WriteJSON(payload); e != nil {
-			t.Fatal(e)
-		}
-		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-		for {
-			var response map[string]any
-			if e := conn.ReadJSON(&response); e != nil {
-				t.Fatal(e)
-			}
-			if response["action"] != action {
-				continue
-			}
-			if response["status"] != "success" {
-				t.Fatalf("live %s rejected: %v", action, response)
-			}
-			return response
-		}
+		return conn.MustSend(t, action, payload, "success")
 	}
-	connectWS := func() *websocket.Conn {
+	connectRPC := func() *grpcTestClient {
 		t.Helper()
-		conn, _, e := websocket.DefaultDialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d/threads", httpPort), nil)
-		if e != nil {
-			t.Fatal(e)
-		}
-		sendWS(conn, "connect", map[string]any{"apiKey": apiKey, "serviceName": "live-test"})
-		return conn
+		return connectGRPCTestClient(t, baseURL, apiKey, "live-test")
 	}
-	rejectWSMutation := func(conn *websocket.Conn, label string) {
+	rejectRPCMutation := func(conn *grpcTestClient, label string) {
 		t.Helper()
-		_ = conn.WriteJSON(map[string]any{"action": "startThread", "label": label, "role": "owner"})
-		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-		var response map[string]any
-		e := conn.ReadJSON(&response)
+		response, e := conn.Send("startThread", map[string]any{"label": label, "role": "owner"})
 		conn.Close()
 		if e == nil && response["status"] == "success" {
-			t.Fatalf("denied WS mutation succeeded: %v", response)
+			t.Fatalf("denied gRPC mutation succeeded: %v", response)
 		}
 		if n := count("SELECT COUNT(*) FROM threads WHERE company_id=$1 AND label=$2", env["ACCOUNT_ID"], label); n != 0 {
-			t.Fatal("rejected websocket input mutated a thread")
+			t.Fatal("rejected gRPC input mutated a thread")
 		}
 	}
 	if status, body, _ := request("/graphql", graphql); status != 200 {
 		t.Fatalf("baseline GraphQL: %d %s", status, body)
 	}
 
-	t.Log("profile cap and heartbeat upgrade via public WebSocket refs")
+	t.Log("profile cap and heartbeat upgrade via public gRPC refs")
 	setLimit("entity_profile_limit", 1)
 	waitLimit("entity_profile_limit", 1)
-	ws := connectWS()
-	first := sendWS(ws, "startThread", map[string]any{"label": "live profile one", "role": "owner", "refs": map[string]string{"live_customer": "first"}})
-	second := sendWS(ws, "startThread", map[string]any{"label": "live profile two", "role": "owner", "refs": map[string]string{"live_customer": "second"}})
+	rpc := connectRPC()
+	first := sendRPC(rpc, "startThread", map[string]any{"label": "live profile one", "role": "owner", "refs": map[string]string{"live_customer": "first"}})
+	second := sendRPC(rpc, "startThread", map[string]any{"label": "live profile two", "role": "owner", "refs": map[string]string{"live_customer": "second"}})
 	ids := []string{first["threadId"].(string), second["threadId"].(string)}
 	wait("accepted profile threads/refs did not persist", 10*time.Second, func() bool {
 		return count("SELECT COUNT(*) FROM threads WHERE id=ANY($1)", ids) == 2 && count("SELECT COUNT(*) FROM thread_refs WHERE thread_id=ANY($1) AND ref_key='live_customer'", ids) == 2
@@ -351,26 +325,26 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 	}
 	setLimit("entity_profile_limit", 2)
 	waitLimit("entity_profile_limit", 2)
-	sendWS(ws, "addRefs", map[string]any{"threadId": ids[0], "refs": map[string]string{"live_customer": "first"}})
-	sendWS(ws, "addRefs", map[string]any{"threadId": ids[1], "refs": map[string]string{"live_customer": "second"}})
+	sendRPC(rpc, "addRefs", map[string]any{"threadId": ids[0], "refs": map[string]string{"live_customer": "first"}})
+	sendRPC(rpc, "addRefs", map[string]any{"threadId": ids[1], "refs": map[string]string{"live_customer": "second"}})
 	wait("upgraded profile allowance did not materialize second profile", 10*time.Second, func() bool {
 		return count("SELECT COUNT(*) FROM entity_profile WHERE company_id=$1", env["ACCOUNT_ID"]) == 2
 	})
 	if count("SELECT COUNT(*) FROM threads WHERE id=ANY($1)", ids) != 2 || count("SELECT COUNT(*) FROM thread_refs WHERE thread_id=ANY($1) AND ref_key='live_customer'", ids) != 2 {
 		t.Fatal("profile limit changed accepted threads or refs")
 	}
-	ws.Close()
+	rpc.Close()
 	reset()
 	waitHealthy()
 
-	t.Log("input quota rejection before HTTP/WS mutation")
-	ws = connectWS()
+	t.Log("input quota rejection before HTTP/gRPC mutation")
+	rpc = connectRPC()
 	setLimit("input_bandwidth_bytes", 0)
 	waitLimit("input_bandwidth_bytes", 0)
 	if status, _, _ := request("/graphql", graphql); status != 429 {
 		t.Fatalf("input bandwidth cap: HTTP%d", status)
 	}
-	rejectWSMutation(ws, "must-not-persist-input")
+	rejectRPCMutation(rpc, "must-not-persist-input")
 	reset()
 	waitHealthy()
 
@@ -392,17 +366,17 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 		waitHealthy()
 	}
 
-	t.Log("real Registry suspension blocks HTTP/WS then restores")
-	ws = connectWS()
+	t.Log("real Registry suspension blocks HTTP/gRPC then restores")
+	rpc = connectRPC()
 	control(map[string]any{"suspended": true})
 	wait("suspension did not block Engine", 8*time.Second, func() bool { status, _, _ := request("/graphql", graphql); return status == 503 })
-	rejectWSMutation(ws, "must-not-persist-suspended")
+	rejectRPCMutation(rpc, "must-not-persist-suspended")
 	checkHealth()
 	reset()
 	waitHealthy()
 
-	t.Log("Registry outage retains verified limits and HTTP/WS availability beyond old grace")
-	ws = connectWS()
+	t.Log("Registry outage retains verified limits and HTTP/gRPC availability beyond old grace")
+	rpc = connectRPC()
 	control(map[string]any{"registry_unavailable": true})
 	outageDeadline := time.Now().Add(4 * time.Second) // Fixture's former grace is three seconds.
 	var registryOutageIDs []string
@@ -410,14 +384,14 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 		if status, body, _ := request("/graphql", graphql); status != 200 {
 			t.Fatalf("Registry outage interrupted HTTP availability: HTTP%d %s", status, body)
 		}
-		response := sendWS(ws, "startThread", map[string]any{"label": "live Registry outage", "role": "owner"})
+		response := sendRPC(rpc, "startThread", map[string]any{"label": "live Registry outage", "role": "owner"})
 		registryOutageIDs = append(registryOutageIDs, response["threadId"].(string))
 		if time.Now().After(outageDeadline) {
 			break
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	ws.Close()
+	rpc.Close()
 	wait("Registry outage lost accepted threads", 10*time.Second, func() bool {
 		return count("SELECT COUNT(*) FROM threads WHERE id=ANY($1)", registryOutageIDs) == int64(len(registryOutageIDs))
 	})
@@ -434,13 +408,13 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 
 	t.Log("usage delivery outage survives compiled-process restart")
 	control(map[string]any{"usage_unavailable": true})
-	ws = connectWS()
+	rpc = connectRPC()
 	var outageIDs []string
 	for i := 0; i < 2; i++ {
-		response := sendWS(ws, "startThread", map[string]any{"label": "live usage outage", "role": "owner"})
+		response := sendRPC(rpc, "startThread", map[string]any{"label": "live usage outage", "role": "owner"})
 		outageIDs = append(outageIDs, response["threadId"].(string))
 	}
-	ws.Close()
+	rpc.Close()
 	wait("usage fault did not retain durable outbox", 5*time.Second, func() bool { return count("SELECT COUNT(*) FROM threadify_registry_outbox") > 0 })
 	pendingBefore := count("SELECT COUNT(*) FROM threadify_registry_outbox")
 	usageBefore := count("SELECT COALESCE(SUM(count),0) FROM threadify_registry_usage WHERE bucket_seconds>1 AND metric='threadify.input.bytes'")

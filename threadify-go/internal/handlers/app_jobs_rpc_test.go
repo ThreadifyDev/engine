@@ -17,17 +17,17 @@ import (
 	"github.com/threadify/engine/pkg/rulebook"
 )
 
-type wsTestConn struct {
+type rpcTestConn struct {
 	mu   sync.Mutex
 	sent []map[string]any
 	ch   chan map[string]any
 }
 
-func newWSTestConn() *wsTestConn {
-	return &wsTestConn{ch: make(chan map[string]any, 16)}
+func newRPCTestConn() *rpcTestConn {
+	return &rpcTestConn{ch: make(chan map[string]any, 16)}
 }
 
-func (c *wsTestConn) WriteJSON(v interface{}) error {
+func (c *rpcTestConn) WriteJSON(v interface{}) error {
 	raw, _ := json.Marshal(v)
 	var m map[string]any
 	_ = json.Unmarshal(raw, &m)
@@ -38,10 +38,9 @@ func (c *wsTestConn) WriteJSON(v interface{}) error {
 	return nil
 }
 
-func (c *wsTestConn) ReadMessage() (int, []byte, error) { return 0, nil, nil }
-func (c *wsTestConn) Close() error                      { return nil }
+func (c *rpcTestConn) Close() error { return nil }
 
-type wsAppJobStore struct {
+type rpcAppJobStore struct {
 	*stubJobStore
 	mu    sync.Mutex
 	regs  map[string]*domain.AppJobRegistration
@@ -49,8 +48,8 @@ type wsAppJobStore struct {
 	steps map[string]map[int]domain.JobRunStep
 }
 
-func newWSAppJobStore() *wsAppJobStore {
-	return &wsAppJobStore{
+func newRPCAppJobStore() *rpcAppJobStore {
+	return &rpcAppJobStore{
 		stubJobStore: newStubJobStore(),
 		regs:         make(map[string]*domain.AppJobRegistration),
 		runs:         make(map[string]*domain.JobRun),
@@ -58,9 +57,9 @@ func newWSAppJobStore() *wsAppJobStore {
 	}
 }
 
-var _ domain.AppJobStore = (*wsAppJobStore)(nil)
+var _ domain.AppJobStore = (*rpcAppJobStore)(nil)
 
-func (s *wsAppJobStore) CreateRunsIfAbsentBatch(_ context.Context, runs []domain.JobRun) (map[string]bool, error) {
+func (s *rpcAppJobStore) CreateRunsIfAbsentBatch(_ context.Context, runs []domain.JobRun) (map[string]bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	res := make(map[string]bool, len(runs))
@@ -72,7 +71,7 @@ func (s *wsAppJobStore) CreateRunsIfAbsentBatch(_ context.Context, runs []domain
 	return res, nil
 }
 
-func (s *wsAppJobStore) GetRun(_ context.Context, runID string) (*domain.JobRun, error) {
+func (s *rpcAppJobStore) GetRun(_ context.Context, runID string) (*domain.JobRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.runs[runID]
@@ -83,7 +82,7 @@ func (s *wsAppJobStore) GetRun(_ context.Context, runID string) (*domain.JobRun,
 	return &cp, nil
 }
 
-func (s *wsAppJobStore) GetRunStep(_ context.Context, runID string, seq int) (*domain.JobRunStep, error) {
+func (s *rpcAppJobStore) GetRunStep(_ context.Context, runID string, seq int) (*domain.JobRunStep, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if m, ok := s.steps[runID]; ok {
@@ -95,7 +94,7 @@ func (s *wsAppJobStore) GetRunStep(_ context.Context, runID string, seq int) (*d
 	return nil, nil
 }
 
-func (s *wsAppJobStore) UpsertRunStep(_ context.Context, step domain.JobRunStep) error {
+func (s *rpcAppJobStore) UpsertRunStep(_ context.Context, step domain.JobRunStep) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.steps[step.RunID] == nil {
@@ -105,7 +104,7 @@ func (s *wsAppJobStore) UpsertRunStep(_ context.Context, step domain.JobRunStep)
 	return nil
 }
 
-func (s *wsAppJobStore) SaveRunStepFenced(ctx context.Context, leaseToken string, step domain.JobRunStep, record func(context.Context) error) error {
+func (s *rpcAppJobStore) SaveRunStepFenced(ctx context.Context, leaseToken string, step domain.JobRunStep, record func(context.Context) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.runs[step.RunID]
@@ -124,7 +123,7 @@ func (s *wsAppJobStore) SaveRunStepFenced(ctx context.Context, leaseToken string
 	return nil
 }
 
-func (s *wsAppJobStore) MarkRunCompletedWithOutput(_ context.Context, runID, leaseToken, status, errMsg string, outputJSON json.RawMessage) (bool, error) {
+func (s *rpcAppJobStore) MarkRunCompletedWithOutput(_ context.Context, runID, leaseToken, status, errMsg string, outputJSON json.RawMessage) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.runs[runID]
@@ -138,7 +137,7 @@ func (s *wsAppJobStore) MarkRunCompletedWithOutput(_ context.Context, runID, lea
 	return true, nil
 }
 
-func (s *wsAppJobStore) ScheduleRunRetryFenced(_ context.Context, runID, leaseToken, errMsg string, next time.Time) (bool, error) {
+func (s *rpcAppJobStore) ScheduleRunRetryFenced(_ context.Context, runID, leaseToken, errMsg string, next time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.runs[runID]
@@ -152,7 +151,7 @@ func (s *wsAppJobStore) ScheduleRunRetryFenced(_ context.Context, runID, leaseTo
 	return true, nil
 }
 
-func (s *wsAppJobStore) ReleaseRunWithoutAttempt(_ context.Context, runID, leaseToken, reason string) (bool, error) {
+func (s *rpcAppJobStore) ReleaseRunWithoutAttempt(_ context.Context, runID, leaseToken, reason string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.runs[runID]
@@ -167,7 +166,7 @@ func (s *wsAppJobStore) ReleaseRunWithoutAttempt(_ context.Context, runID, lease
 	return true, nil
 }
 
-func (s *wsAppJobStore) ExtendRunLease(_ context.Context, runID, leaseToken string, lease time.Duration) (bool, error) {
+func (s *rpcAppJobStore) ExtendRunLease(_ context.Context, runID, leaseToken string, lease time.Duration) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.runs[runID]
@@ -179,7 +178,7 @@ func (s *wsAppJobStore) ExtendRunLease(_ context.Context, runID, leaseToken stri
 	return true, nil
 }
 
-func (s *wsAppJobStore) VerifyRunLease(_ context.Context, runID, leaseToken string) (*domain.JobRun, error) {
+func (s *rpcAppJobStore) VerifyRunLease(_ context.Context, runID, leaseToken string) (*domain.JobRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.runs[runID]
@@ -190,11 +189,11 @@ func (s *wsAppJobStore) VerifyRunLease(_ context.Context, runID, leaseToken stri
 	return &cp, nil
 }
 
-func (s *wsAppJobStore) ExpireTimedOutRuns(_ context.Context, _ int) ([]domain.JobRun, error) {
+func (s *rpcAppJobStore) ExpireTimedOutRuns(_ context.Context, _ int) ([]domain.JobRun, error) {
 	return nil, nil
 }
 
-func (s *wsAppJobStore) ReleaseSessionRuns(_ context.Context, sessionID string) ([]domain.JobRun, error) {
+func (s *rpcAppJobStore) ReleaseSessionRuns(_ context.Context, sessionID string) ([]domain.JobRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []domain.JobRun
@@ -209,7 +208,7 @@ func (s *wsAppJobStore) ReleaseSessionRuns(_ context.Context, sessionID string) 
 	return out, nil
 }
 
-func (s *wsAppJobStore) UpsertAppJobRegistration(_ context.Context, reg *domain.AppJobRegistration) (*domain.AppJobRegistration, error) {
+func (s *rpcAppJobStore) UpsertAppJobRegistration(_ context.Context, reg *domain.AppJobRegistration) (*domain.AppJobRegistration, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cp := *reg
@@ -220,7 +219,7 @@ func (s *wsAppJobStore) UpsertAppJobRegistration(_ context.Context, reg *domain.
 	return &cp, nil
 }
 
-func (s *wsAppJobStore) ListAppJobRegistrationsByName(_ context.Context, companyID, name string) ([]domain.AppJobRegistration, error) {
+func (s *rpcAppJobStore) ListAppJobRegistrationsByName(_ context.Context, companyID, name string) ([]domain.AppJobRegistration, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []domain.AppJobRegistration
@@ -232,7 +231,7 @@ func (s *wsAppJobStore) ListAppJobRegistrationsByName(_ context.Context, company
 	return out, nil
 }
 
-func (s *wsAppJobStore) ListAppJobRegistrations(_ context.Context, companyID string, _ domain.JobListOptions) ([]domain.AppJobRegistration, error) {
+func (s *rpcAppJobStore) ListAppJobRegistrations(_ context.Context, companyID string, _ domain.JobListOptions) ([]domain.AppJobRegistration, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []domain.AppJobRegistration
@@ -244,7 +243,7 @@ func (s *wsAppJobStore) ListAppJobRegistrations(_ context.Context, companyID str
 	return out, nil
 }
 
-func (s *wsAppJobStore) ClaimAppJobRun(_ context.Context, runID, workerService, sessionID, workerVersion string, lease time.Duration) (*domain.JobRun, error) {
+func (s *rpcAppJobStore) ClaimAppJobRun(_ context.Context, runID, workerService, sessionID, workerVersion string, lease time.Duration) (*domain.JobRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.runs[runID]
@@ -263,7 +262,7 @@ func (s *wsAppJobStore) ClaimAppJobRun(_ context.Context, runID, workerService, 
 	return &cp, nil
 }
 
-func (s *wsAppJobStore) ClaimDueAppJobRuns(_ context.Context, companyID, _, jobName, workerService, sessionID, workerVersion string, limit int, lease time.Duration) ([]domain.JobRun, error) {
+func (s *rpcAppJobStore) ClaimDueAppJobRuns(_ context.Context, companyID, _, jobName, workerService, sessionID, workerVersion string, limit int, lease time.Duration) ([]domain.JobRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []domain.JobRun
@@ -286,43 +285,43 @@ func (s *wsAppJobStore) ClaimDueAppJobRuns(_ context.Context, companyID, _, jobN
 	return out, nil
 }
 
-type wsJobLedger struct {
+type rpcJobLedger struct {
 	thread *domain.Thread
 }
 
-func (l *wsJobLedger) GetThread(_ context.Context, _ string) (*domain.Thread, error) {
+func (l *rpcJobLedger) GetThread(_ context.Context, _ string) (*domain.Thread, error) {
 	return l.thread, nil
 }
-func (l *wsJobLedger) ListThreadSteps(_ context.Context, _ string) ([]rulebook.Step, error) {
+func (l *rpcJobLedger) ListThreadSteps(_ context.Context, _ string) ([]rulebook.Step, error) {
 	return nil, nil
 }
-func (l *wsJobLedger) ThreadTeamIDs(_ context.Context, _ string) ([]string, error) { return nil, nil }
-func (l *wsJobLedger) CreateLinkedChildThread(_ context.Context, _ *domain.Thread, _, _ string) (string, error) {
+func (l *rpcJobLedger) ThreadTeamIDs(_ context.Context, _ string) ([]string, error) { return nil, nil }
+func (l *rpcJobLedger) CreateLinkedChildThread(_ context.Context, _ *domain.Thread, _, _ string) (string, error) {
 	return "child-1", nil
 }
-func (l *wsJobLedger) RecordJobStep(_ context.Context, _, _, _, _, _, _ string, _, _ map[string]string, _ map[string]any, _ time.Time) (string, error) {
+func (l *rpcJobLedger) RecordJobStep(_ context.Context, _, _, _, _, _, _ string, _, _ map[string]string, _ map[string]any, _ time.Time) (string, error) {
 	return "step-1", nil
 }
-func (l *wsJobLedger) LoadJobStepFromLedger(_ context.Context, _, _, _ string) (bool, json.RawMessage, bool, error) {
+func (l *rpcJobLedger) LoadJobStepFromLedger(_ context.Context, _, _, _ string) (bool, json.RawMessage, bool, error) {
 	return false, nil, false, nil
 }
 
-type wsNoopPlanService struct{}
+type rpcNoopPlanService struct{}
 
-func (wsNoopPlanService) CheckCompany(context.Context, string) error { return nil }
+func (rpcNoopPlanService) CheckCompany(context.Context, string) error { return nil }
 
-func TestWebSocketAppJobsProtocolEndToEnd(t *testing.T) {
-	store := newWSAppJobStore()
-	ledger := &wsJobLedger{thread: &domain.Thread{ID: "th-1", CompanyID: "co-1", OwnerID: "u-1", Status: domain.ThreadStatusActive}}
+func TestSDKAppJobsProtocolEndToEnd(t *testing.T) {
+	store := newRPCAppJobStore()
+	ledger := &rpcJobLedger{thread: &domain.Thread{ID: "th-1", CompanyID: "co-1", OwnerID: "u-1", Status: domain.ThreadStatusActive}}
 	jobSvc := service.NewJobService(store, ledger, nil, nil, nil, config.JobsConfig{}, zap.NewNop())
 
-	h := NewWebSocketHandler(nil, nil, nil, nil, nil, wsNoopPlanService{}, &config.WebSocketConfig{}, zap.NewNop())
+	h := NewSDKDispatcher(nil, nil, nil, nil, nil, rpcNoopPlanService{}, &config.SDKConfig{}, zap.NewNop())
 	h.SetJobService(jobSvc)
 
-	conn := newWSTestConn()
-	sess := &WSSession{
+	conn := newRPCTestConn()
+	sess := &SDKSession{
 		conn:        conn,
-		sessionID:   "ws-sess-1",
+		sessionID:   "rpc-sess-1",
 		ownerID:     "u-1",
 		companyID:   "co-1",
 		teamID:      "team-1",
@@ -331,22 +330,22 @@ func TestWebSocketAppJobsProtocolEndToEnd(t *testing.T) {
 	}
 
 	// Browser sessions must be rejected from registering app jobs.
-	browserSess := &WSSession{conn: conn, sessionID: "b1", ownerID: "u-1", companyID: "co-1", browserToken: "tok", ctx: context.Background()}
+	browserSess := &SDKSession{conn: conn, sessionID: "b1", ownerID: "u-1", companyID: "co-1", browserToken: "tok", ctx: context.Background()}
 	browserResp, ok := h.handleMessage(ActionRegisterJobs, nil, []byte(`{"action":"register_jobs","jobs":[{"name":"x"}]}`), browserSess).(dto.ErrorResponse)
 	if !ok || browserResp.Status != StatusError {
 		t.Fatalf("expected dto.ErrorResponse for browser session, got %#v", browserResp)
 	}
 
-	// Register app job over WS protocol.
+	// Register app job over RPC protocol.
 	regPayload := []byte(`{"action":"register_jobs","concurrency":4,"jobs":[{"name":"fulfill_paid_order","version":"3","timeoutMs":60000}]}`)
 	regResp := h.handleMessage(ActionRegisterJobs, nil, regPayload, sess).(map[string]interface{})
 	if regResp["status"] != StatusSuccess {
 		t.Fatalf("register_jobs failed: %+v", regResp)
 	}
 
-	// Trigger run -> delivered via job_run over WS connection.
+	// Trigger run -> delivered via job_run over RPC connection.
 	runs := jobSvc.PrepareRuns(context.Background(), []domain.JobTriggerEvent{{
-		CompanyID: "co-1", TeamID: "team-1", ThreadID: "th-1", JobName: "fulfill_paid_order", EventID: "ev-ws-1",
+		CompanyID: "co-1", TeamID: "team-1", ThreadID: "th-1", JobName: "fulfill_paid_order", EventID: "ev-rpc-1",
 		Input: map[string]any{"orderId": "ORD-9"},
 	}})
 	jobSvc.EnqueueRuns(context.Background(), runs)

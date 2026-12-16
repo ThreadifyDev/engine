@@ -6,10 +6,7 @@ Harnest's MCP discovery, with no custom database tools or GraphQL HTTP client.
 
 ## Run the included example
 
-Use a Harnest CLI supporting `harnest add mcp`. The installed 0.18.0 CLI used in
-the original local demo predates that command; the current Harnest source
-supports it and uses a newer project format. Upgrade the CLI and its matching
-runtime together; check `harnest add mcp --help` before creating a connection.
+Use the Harnest 0.3.1 CLI with its matching managed runtime.
 
 ```sh
 export THREADIFY_MCP_URL=http://127.0.0.1:8086/mcp
@@ -75,12 +72,6 @@ The opt-in smoke test discovers tools through Harnest's actual MCP adapter,
 searches threads, and optionally retrieves one. It checks GraphQL errors inside
 MCP responses as well as transport success. It neither invokes a model nor
 creates threads or exports telemetry.
-
-Local verification used the current Harnest source CLI/runtime: three unit tests,
-one live MCP smoke test, and standalone compilation passed. The older installed
-0.18.0 runtime could not load the new project schema, so its incompatible generated
-dependency lock is not shipped. Generate runtime/development locks with the matching
-updated release before deploying or using frozen CI.
 
 ## Verify an actual model answer
 

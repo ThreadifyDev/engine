@@ -75,7 +75,8 @@ try {
     const denied=await call('/threads',{label:`denied ${metric}`,refs:{sdk_run:runID}});
     assert.equal(denied.status,429,`${metric}: ${JSON.stringify(denied)}`);
     assert.equal(denied.body.code,'THREADIFY_ALLOWANCE_EXCEEDED');
-    assert.equal(denied.body.closeCode,1008);
+    assert.equal(denied.body.grpcCode,'RESOURCE_EXHAUSTED');
+    assert.equal(denied.body.outcome,'not_acknowledged');
     if (metric.startsWith('input_')) {
       await sleep(500);
       assert.equal(sqlCount('SELECT COUNT(*) FROM threads'),threadsBefore,`${metric} denial must not create a thread`);
@@ -84,7 +85,7 @@ try {
     assert.equal(queryDenied.status,429,JSON.stringify(queryDenied));
     await reset();
     await start(`recovered ${metric}`);
-    checked(`${metric} denial over SDK WS and GraphQL, then recovery`,{mutationOutcome:metric.startsWith('output_')?'may_have_applied_without_ack':'rejected_before_input_dispatch'});
+    checked(`${metric} denial over SDK gRPC and GraphQL, then recovery`,{mutationOutcome:metric.startsWith('output_')?'may_have_applied_without_ack':'rejected_before_input_dispatch'});
   }
 
   // Bandwidth is a monthly byte allowance; rate ceilings count messages only.

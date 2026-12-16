@@ -9,8 +9,8 @@ The four allowances are input monthly bandwidth in bytes, output monthly bandwid
 | Allowance or flow | Passing checks |
 |---|---|
 | SDK lifecycle | Create → step success → complete; persisted metadata and successful step read through SDK GraphQL |
-| Input monthly bandwidth | Zero denies SDK WS and GraphQL; finite remaining allowance admits small traffic and denies an oversized payload |
-| Output monthly bandwidth | Zero denies SDK WS acknowledgement and GraphQL output; finite remaining allowance admits a small response and denies a larger response |
+| Input monthly bandwidth | Zero denies SDK gRPC and GraphQL; finite remaining allowance admits small traffic and denies an oversized payload |
+| Output monthly bandwidth | Zero denies SDK gRPC acknowledgement and GraphQL output; finite remaining allowance admits a small response and denies a larger response |
 | Incoming request rate | Zero denies; a simultaneous three-request burst returns 201, 201, 429 in one confirmed second, with durable counter exactly two |
 | Large payload | 128 KiB input and output succeed under an incoming request rate of two per second with monthly bandwidth available |
 | Outgoing responses | Six concurrent SDK archived reads produce all twelve GraphQL responses under an incoming request allowance of sixteen; output usage increases by twelve; pricing has no outgoing rate field |
@@ -18,7 +18,7 @@ The four allowances are input monthly bandwidth in bytes, output monthly bandwid
 | Suspension and revocation | Explicit changes deny SDK mutations; restoration permits subsequent requests |
 | Registry outage | Fourteen small SDK creates continue beyond the former grace interval using a finite monthly input allowance; oversized input is still denied; recovery applies new limits |
 
-Each zero bandwidth/rate case covered both SDK WebSocket and SDK GraphQL behavior, followed by recovery. Input rejection also checked that database thread count did not increase. An output denial does not imply rollback: a mutation may have happened before its acknowledgement was blocked. The demo never automatically retries mutations.
+Each zero bandwidth/rate case covered both SDK gRPC and SDK GraphQL behavior, followed by recovery. Input rejection also checked that database thread count did not increase. An output denial does not imply rollback: a mutation may have happened before its acknowledgement was blocked. The demo never automatically retries mutations.
 
 Finite monthly tests use 65,536 remaining bytes and a 131,072-byte oversized payload. Policy inspection itself is metered. The outage test retains a finite monthly allowance, not a per-second byte limit.
 
@@ -30,7 +30,7 @@ The final process exited successfully and closed the Node server and SDK connect
 
 The first attempt used sequential requests for the finite rate check and could cross a one-second boundary. The corrected test sends concurrent requests, records start/end timestamps, and retries at most three times only when those timestamps prove a boundary was crossed. A confirmed window still requires exactly two successes, one denial, and a durable counter of two. The final burst completed in **32 ms within one second** (`1789470722101`–`1789470722133` Unix milliseconds).
 
-The SDK transport fixes remain unchanged. Their ten previously passing regression tests cover pending create/step/complete rejection on connection loss, explicit policy close reasons, HTTP upgrade and GraphQL failures, early handshake close, and normal success. Run `npm run test:connection-errors` in `threadify-sdk`.
+The SDK transport error regressions cover pending create/step/complete rejection on connection loss, explicit policy errors, gRPC quota/license denials (`RESOURCE_EXHAUSTED` / `PERMISSION_DENIED`), GraphQL 429 failures, early `Watch` stream close before ready acknowledgement, and normal success. Run `npm run test:connection-errors` in `threadify-sdk`.
 
 The shared Registry runtime suite passed with PostgreSQL and the race detector.
 A new streaming regression admits one request at a rate of one per second,

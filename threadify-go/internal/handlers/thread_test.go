@@ -18,7 +18,7 @@ import (
 
 const testThreadID = "thread_111"
 
-func TestWebSocketHandler_HandleMessage(t *testing.T) {
+func TestSDKDispatcher_HandleMessage(t *testing.T) {
 	tests := []struct {
 		name      string
 		action    string
@@ -220,19 +220,19 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 				nRouter = d.NotificationRouter
 			}
 
-			h := NewWebSocketHandler(
+			h := NewSDKDispatcher(
 				d.ThreadSvc,
 				d.StepEventSvc,
 				d.InvitationSvc,
 				d.NotificationConsumer,
 				nRouter,
 				d.PlanSvc,
-				&config.WebSocketConfig{},
+				&config.SDKConfig{},
 				d.Logger,
 			)
 
-			session := &WSSession{
-				conn:      &MockWSConnection{},
+			session := &SDKSession{
+				conn:      &MockSDKConnection{},
 				ownerID:   testUserID,
 				companyID: testCompanyID,
 				ctx:       context.Background(),
@@ -246,7 +246,7 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 	}
 }
 
-func TestWebSocketHandler_HandleThreadEnd(t *testing.T) {
+func TestSDKDispatcher_HandleThreadEnd(t *testing.T) {
 	tests := []struct {
 		name      string
 		threadID  string
@@ -290,19 +290,19 @@ func TestWebSocketHandler_HandleThreadEnd(t *testing.T) {
 			d := NewMockedEngineHandlers(t)
 			tt.setupMock(d)
 
-			h := NewWebSocketHandler(
+			h := NewSDKDispatcher(
 				d.ThreadSvc,
 				d.StepEventSvc,
 				d.InvitationSvc,
 				d.NotificationConsumer,
 				d.NotificationRouter,
 				d.PlanSvc,
-				&config.WebSocketConfig{},
+				&config.SDKConfig{},
 				d.Logger,
 			)
 
-			session := &WSSession{
-				conn:      &MockWSConnection{},
+			session := &SDKSession{
+				conn:      &MockSDKConnection{},
 				ownerID:   testUserID,
 				companyID: testCompanyID,
 				ctx:       context.Background(),
@@ -322,7 +322,7 @@ func TestWebSocketHandler_HandleThreadEnd(t *testing.T) {
 	}
 }
 
-func TestWebSocketThreadKeyRequestAndStoredMetadata(t *testing.T) {
+func TestSDKThreadKeyRequestAndStoredMetadata(t *testing.T) {
 	d := NewMockedEngineHandlers(t)
 	d.PlanSvc.EXPECT().CheckCompany(gomock.Any(), testCompanyID).Return(nil)
 	version := 3
@@ -334,8 +334,8 @@ func TestWebSocketThreadKeyRequestAndStoredMetadata(t *testing.T) {
 			assert.Equal(t, "worker-service", cmd.ServiceName)
 			return &domain.StartThreadResponse{Action: ActionStartThread, Status: StatusSuccess, ThreadID: testThreadID, ThreadKey: "session-1", Label: "Original", RulebookName: "agent", RulebookVersion: &version, Refs: map[string]string{"customerId": "customer"}}
 		})
-	h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
-	session := &WSSession{conn: &MockWSConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
+	h := NewSDKDispatcher(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.SDKConfig{}, d.Logger)
+	session := &SDKSession{conn: &MockSDKConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
 	msg := map[string]interface{}{"action": "thread", "threadKey": "session-1", "serviceName": "worker-service", "requestId": "request-1"}
 	raw, err := json.Marshal(msg)
 	assert.NoError(t, err)
@@ -349,7 +349,7 @@ func TestWebSocketThreadKeyRequestAndStoredMetadata(t *testing.T) {
 	assert.Equal(t, []string{testThreadID}, session.threadIDs)
 }
 
-func TestWebSocketHandler_PropagatesTeamContext(t *testing.T) {
+func TestSDKDispatcher_PropagatesTeamContext(t *testing.T) {
 	d := NewMockedEngineHandlers(t)
 	d.PlanSvc.EXPECT().CheckCompany(gomock.Any(), testCompanyID).Return(nil).Times(3)
 
@@ -380,9 +380,9 @@ func TestWebSocketHandler_PropagatesTeamContext(t *testing.T) {
 			return nil
 		})
 
-	h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
-	session := &WSSession{
-		conn:          &MockWSConnection{},
+	h := NewSDKDispatcher(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.SDKConfig{}, d.Logger)
+	session := &SDKSession{
+		conn:          &MockSDKConnection{},
 		ownerID:       testUserID,
 		companyID:     testCompanyID,
 		teamID:        "team-payments",
@@ -406,7 +406,7 @@ func TestWebSocketHandler_PropagatesTeamContext(t *testing.T) {
 	h.handleThreadEnd(session, testThreadID, "completed", "done")
 }
 
-func TestWebSocketHandler_JoinThreadInviteRequiredAndCodePropagation(t *testing.T) {
+func TestSDKDispatcher_JoinThreadInviteRequiredAndCodePropagation(t *testing.T) {
 	t.Run("joinThread_invite_required_returns_structured_code", func(t *testing.T) {
 		d := NewMockedEngineHandlers(t)
 		d.PlanSvc.EXPECT().CheckCompany(gomock.Any(), testCompanyID).Return(nil)
@@ -414,8 +414,8 @@ func TestWebSocketHandler_JoinThreadInviteRequiredAndCodePropagation(t *testing.
 			HandleJoinThread(gomock.Any(), gomock.Any(), testUserID, testCompanyID).
 			Return(nil, service.ErrInviteRequired)
 
-		h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
-		session := &WSSession{conn: &MockWSConnection{}, ownerID: testUserID, companyID: testCompanyID, teamID: "team-b", ctx: context.Background()}
+		h := NewSDKDispatcher(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.SDKConfig{}, d.Logger)
+		session := &SDKSession{conn: &MockSDKConnection{}, ownerID: testUserID, companyID: testCompanyID, teamID: "team-b", ctx: context.Background()}
 
 		msg := map[string]interface{}{"action": ActionJoinThread, "threadId": testThreadID}
 		raw, _ := json.Marshal(msg)
@@ -439,8 +439,8 @@ func TestWebSocketHandler_JoinThreadInviteRequiredAndCodePropagation(t *testing.
 				return &domain.InvitePartyResponse{Action: ActionInviteParty, Status: StatusSuccess, ThreadToken: "tok"}, nil
 			})
 
-		h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
-		session := &WSSession{conn: &MockWSConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
+		h := NewSDKDispatcher(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.SDKConfig{}, d.Logger)
+		session := &SDKSession{conn: &MockSDKConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
 
 		msg := map[string]interface{}{"action": ActionInviteParty, "threadId": testThreadID, "role": "partner"}
 		raw, _ := json.Marshal(msg)
@@ -460,8 +460,8 @@ func TestWebSocketHandler_JoinThreadInviteRequiredAndCodePropagation(t *testing.
 				Message: service.ErrInviteRequired.Error(),
 			}).Times(2)
 
-		h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
-		session := &WSSession{conn: &MockWSConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
+		h := NewSDKDispatcher(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.SDKConfig{}, d.Logger)
+		session := &SDKSession{conn: &MockSDKConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
 
 		startMsg := map[string]interface{}{"action": "thread", "threadKey": "order-1"}
 		startRaw, _ := json.Marshal(startMsg)

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Threadify Engine is a real-time workflow observability and validation engine built in Go. It serves REST APIs, GraphQL, MCP, WebSocket and native gRPC / gRPC-Web connections for live thread operations, and the embedded web dashboard from a single binary. OpenTelemetry traces are ingested via the standalone `threadify-otel` collector bridge, which forwards spans to the Engine over WebSocket.
+Threadify Engine is a real-time workflow observability and validation engine built in Go. It serves REST APIs, GraphQL, MCP, and native gRPC / gRPC-Web (`threadify.v1.ThreadifyService`) connections for live thread operations, and the embedded web dashboard from a single binary. OpenTelemetry traces are ingested via the standalone `threadify-otel` collector bridge, which forwards spans to the Engine over gRPC (`threadify.v1.ThreadifyService`).
 
 ## High-Level Architecture
 
@@ -16,7 +16,7 @@ Threadify Engine is a real-time workflow observability and validation engine bui
 ┌──────────────▼─────────────────────▼─────────────▼──────────────────┐
 │                     Threadify Engine (Go)                           │
 ├─────────────────────────────────────────────────────────────────────┤
-│  HTTP / GraphQL / MCP / WebSocket / gRPC Handlers (Gin + gRPC)      │
+│  HTTP / GraphQL / MCP / gRPC & gRPC-Web Handlers (Gin + Connect)    │
 ├─────────────────────────────────────────────────────────────────────┤
 │  Services: Thread · CodeRulebooks · Profiles · Jobs · Wait · Auth   │
 ├─────────────────────────────────────────────────────────────────┤
@@ -67,4 +67,4 @@ nats:
 
 - Multiple Engine replicas share the same **PostgreSQL** database and an **external NATS JetStream** cluster (`nats.mode: external`).
 - `GET /health` checks PostgreSQL, NATS JetStream, and archival persistence health.
-- `GET /metrics` exposes Prometheus metrics for HTTP, WebSocket, archival, and database operations.
+- `GET /metrics` exposes Prometheus metrics for HTTP, gRPC, archival, and database operations.

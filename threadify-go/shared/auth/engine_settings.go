@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	sharedconfig "threadify-go/shared/config"
 )
@@ -36,8 +35,7 @@ func buildEngineSettingsResult(actor *TokenClaims, configured string, retentionD
 	}
 	if result.PublicURL != "" {
 		base := result.PublicURL
-		ws := strings.Replace(strings.Replace(base, "https://", "wss://", 1), "http://", "ws://", 1)
-		result.Endpoints = map[string]string{"http": base, "websocket": ws + "/threads", "graphql": base + "/graphql", "mcp": base + "/mcp"}
+		result.Endpoints = map[string]string{"http": base, "grpc": base, "graphql": base + "/graphql", "mcp": base + "/mcp"}
 	}
 	return result
 }

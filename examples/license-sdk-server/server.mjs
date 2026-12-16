@@ -3,6 +3,42 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Threadify } from '@threadify/sdk';
 
+function classifySdkError(error) {
+  const rpcCode = error.response?.code || error.code;
+  const message = String(error.message || '');
+  if (rpcCode === 'RESOURCE_EXHAUSTED' || error.code === 'THREADIFY_ALLOWANCE_EXCEEDED') {
+    return {
+      status: 429,
+      code: 'THREADIFY_ALLOWANCE_EXCEEDED',
+      ...(rpcCode === 'RESOURCE_EXHAUSTED' ? { grpcCode: rpcCode, outcome: 'not_acknowledged' } : {}),
+    };
+  }
+  if (error.code === 'THREADIFY_LICENSE_UNAVAILABLE' || (rpcCode === 'PERMISSION_DENIED' && /license unavailable/i.test(message))) {
+    return {
+      status: 503,
+      code: 'THREADIFY_LICENSE_UNAVAILABLE',
+      ...(rpcCode === 'PERMISSION_DENIED' ? { grpcCode: rpcCode } : {}),
+      outcome: 'not_acknowledged',
+    };
+  }
+  if (error.code === 'THREADIFY_ACCOUNTING_UNAVAILABLE' || (rpcCode === 'UNAVAILABLE' && /accounting unavailable/i.test(message))) {
+    return {
+      status: 503,
+      code: 'THREADIFY_ACCOUNTING_UNAVAILABLE',
+      ...(rpcCode === 'UNAVAILABLE' ? { grpcCode: rpcCode } : {}),
+      outcome: 'not_acknowledged',
+    };
+  }
+  const status = Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : 502;
+  const unacked = error.code === 'THREADIFY_CONNECTION_CLOSED' || ['UNAVAILABLE', 'THREADIFY_RPC_ERROR'].includes(rpcCode);
+  return {
+    status,
+    code: error.code || 'SDK_OPERATION_FAILED',
+    ...(error.response?.code ? { grpcCode: error.response.code } : {}),
+    ...(unacked ? { outcome: 'not_acknowledged' } : {}),
+  };
+}
+
 /** A loopback demonstration server using only public SDK operations for Engine data. */
 export function createDemoServer(config) {
   const threads = new Map();
@@ -44,7 +80,7 @@ export function createDemoServer(config) {
         if (!match) throw Object.assign(new Error('Route not found'), {status: 404});
         const [, id, action] = match;
         if (req.method === 'GET' && !action) {
-          // GraphQL reads remain available through the SDK even after its WS transport closed.
+          // GraphQL reads remain available through the SDK even after its gRPC transport closed.
           const archived = await (connection || await connected()).getThread(id);
           if (!archived) throw Object.assign(new Error('Thread not yet archived'), {status: 404});
           const steps = await archived.steps();
@@ -73,8 +109,14 @@ export function createDemoServer(config) {
       }
       res.end(JSON.stringify(result));
     } catch (error) {
-      res.statusCode = Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : 502;
-      res.end(JSON.stringify({error: error.message, code: error.code || 'SDK_OPERATION_FAILED', ...(error.closeCode ? {closeCode: error.closeCode, outcome: 'not_acknowledged'} : {})}));
+      const { status, code, grpcCode, outcome } = classifySdkError(error);
+      res.statusCode = status;
+      res.end(JSON.stringify({
+        error: error.message,
+        code,
+        ...(grpcCode ? { grpcCode } : {}),
+        ...(outcome ? { outcome } : {}),
+      }));
     }
   });
   return {server, async close() { if (connection) await connection.close(); await new Promise(resolve => server.close(resolve)); }};

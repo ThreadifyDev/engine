@@ -7,14 +7,13 @@ const { Threadify } = await import(pathToFileURL(root + '/threadify-sdk/src/inde
 const { request } = await import(pathToFileURL(root + '/threadify-sdk/src/Wait.js'));
 const base = process.env.THREADIFY_ENGINE_URL;
 const key = process.env.THREADIFY_TEST_API_KEY;
-const transport = process.env.THREADIFY_TEST_TRANSPORT;
 const suffix = randomUUID().replaceAll('-', '_');
 const connections = [];
 const checks = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const rpc = (connection, action, fields = {}) => request(connection, { action, ...fields }, { timeout: 15000 });
 const connect = async (token = key, name = 'parity') => {
-  const connection = await Threadify.connect(base, token, name, { transport });
+  const connection = await Threadify.connect(base, token, name);
   connections.push(connection);
   return connection;
 };
@@ -45,7 +44,7 @@ function inbox(connection, { rawJobs = false } = {}) {
     // Letting the SDK worker also handle the run would reject the unknown job.
     connection._jobRunner.handleJobRun = run => messages.push(run);
   } else {
-    connection.ws.on('message', data => {
+    connection.rpc.on('message', data => {
       const value = JSON.parse(data.toString());
       if (value.action === 'notification') messages.push(value);
     });
@@ -73,7 +72,7 @@ async function publish(name, rules) {
   assert.equal(response.status, 200, await response.text());
 }
 async function run(name, fn) {
-  await fn(); checks.push(name); console.log(`PASS ${transport}: ${name}`);
+  await fn(); checks.push(name); console.log(`PASS grpc: ${name}`);
 }
 try {
   const writer = await connect();
@@ -109,7 +108,7 @@ try {
     assert.equal(grant.decision, 'allowed');
     assert.equal((await grant.cancel()).decision, 'cancelled');
     const { result } = await thread.step('received', ctx => {
-      ctx.addContext({ source: transport });
+      ctx.addContext({ source: 'grpc' });
       ctx.waitFor();
       return ctx;
     });
@@ -248,7 +247,7 @@ try {
       assert.equal(stored.steps[0].stepName, 'checkpoint');
     }
   });
-  console.log(JSON.stringify({ transport, checks }));
+  console.log(JSON.stringify({ transport: 'grpc', checks }));
 } finally {
   await Promise.allSettled(connections.map(connection => connection.close()));
 }

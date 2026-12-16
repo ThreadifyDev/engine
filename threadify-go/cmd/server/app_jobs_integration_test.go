@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -125,15 +124,14 @@ module.exports = rulebook(%q, [buildRule("fulfill", {on: "payment_received", che
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(baseURL, "http")+"/threads", nil)
-	require.NoError(t, err)
-	defer ws.Close()
-	referenceSmokeSend(t, ws, "connect", map[string]any{"apiKey": apiKey, "serviceName": "payment-test-app"}, "success")
-	threadID := referenceSmokeSend(t, ws, "startThread", map[string]any{
+	rpc := connectGRPCTestClient(t, baseURL, apiKey, "payment-test-app")
+	defer rpc.Close()
+	rpc.OpenWatch(t)
+	threadID := rpc.MustSend(t, "startThread", map[string]any{
 		"rulebookName": name + ":1", "label": "App job fencing", "role": "owner",
 	}, "success")["threadId"].(string)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	referenceSmokeSend(t, ws, "recordThreadEvent", map[string]any{
+	rpc.MustSend(t, "recordThreadEvent", map[string]any{
 		"threadId": threadID, "stepName": "payment_received", "status": "success",
 		"startedAt": now, "finishedAt": now, "idempotencyKey": uuid.NewString(), "context": map[string]string{},
 	}, "success")
@@ -162,7 +160,7 @@ module.exports = rulebook(%q, [buildRule("fulfill", {on: "payment_received", che
 		require.NotEqual(t, "reserve_called", event["event"], "checkpointed reservation must not execute again")
 	}
 
-	// A late result from the stalled process must be rejected over the real WS API.
+	// A late result from the stalled process must be rejected over the real gRPC API.
 	require.NoError(t, first.cmd.Process.Signal(syscall.SIGCONT))
 	_, err = io.WriteString(first.stdin, "continue\n")
 	require.NoError(t, err)

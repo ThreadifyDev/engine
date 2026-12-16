@@ -240,12 +240,12 @@ module.exports = rulebook("parity_flow", [
 
 	// 1. Bound invocationId lifecycle, competing claim race, cancel, and waitFor(stepId) across Engine A <-> B.
 	t.Run("BoundInvocationAndCancel", func(t *testing.T) {
-		wsA := dialPerfWS(t, engineA, ownerKey, "inv-a")
-		defer wsA.Close()
-		wsB := dialPerfWS(t, engineB, ownerKey, "inv-b")
-		defer wsB.Close()
+		rpcA := dialPerfRPC(t, engineA, ownerKey, "inv-a")
+		defer rpcA.Close()
+		rpcB := dialPerfRPC(t, engineB, ownerKey, "inv-b")
+		defer rpcB.Close()
 
-		st, err := wsA.send("startThread", map[string]any{"label": "bound-inv", "rulebookName": "parity_flow", "role": "merchant"})
+		st, err := rpcA.send("startThread", map[string]any{"label": "bound-inv", "rulebookName": "parity_flow", "role": "merchant"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("startThread: %v %v", err, st)
 		}
@@ -253,9 +253,9 @@ module.exports = rulebook("parity_flow", [
 		retainedThreadID = tid
 
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		rec, err := wsA.send("recordThreadEvent", map[string]any{
+		rec, err := rpcA.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "take_payment", "status": "success",
-			"type": "managed", "actor": "merchant", "startedAt": now, "finishedAt": now,
+			"type": "managed", "startedAt": now, "finishedAt": now,
 			"idempotencyKey": uuid.NewString(), "context": map[string]string{"amount": "250"},
 		})
 		if err != nil || rec["status"] != "success" {
@@ -266,7 +266,7 @@ module.exports = rulebook("parity_flow", [
 		// Poll waitFor(stepId) on Engine B until validation finishes with "passed".
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			res, err := wsB.send("waitFor", map[string]any{
+			res, err := rpcB.send("waitFor", map[string]any{
 				"threadId": tid, "stepName": "take_payment", "stepId": paymentStepID, "timeoutMs": 500,
 			})
 			if err != nil {
@@ -283,7 +283,7 @@ module.exports = rulebook("parity_flow", [
 
 		// Claim inv1 on Engine A.
 		inv1 := uuid.NewString()
-		w1, err := wsA.send("can", map[string]any{
+		w1, err := rpcA.send("can", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "invocationId": inv1, "timeoutMs": 500,
 		})
 		if err != nil || w1["decision"] != "allowed" {
@@ -291,7 +291,7 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// Idempotent re-claim of inv1 on Engine B -> allowed.
-		w1b, err := wsB.send("can", map[string]any{
+		w1b, err := rpcB.send("can", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "invocationId": inv1, "timeoutMs": 500,
 		})
 		if err != nil || w1b["decision"] != "allowed" {
@@ -300,7 +300,7 @@ module.exports = rulebook("parity_flow", [
 
 		// Competing claim inv2 while inv1 is outstanding must NOT be allowed (times out while pending).
 		inv2 := uuid.NewString()
-		w2Blocked, err := wsB.send("can", map[string]any{
+		w2Blocked, err := rpcB.send("can", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "invocationId": inv2, "timeoutMs": 150,
 		})
 		if err != nil || w2Blocked["decision"] == "allowed" {
@@ -308,7 +308,7 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// Cancel inv1 on Engine B -> must free the slot for inv2 on Engine A!
-		wCancel, err := wsB.send("can", map[string]any{
+		wCancel, err := rpcB.send("can", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "invocationId": inv1, "cancel": true, "timeoutMs": 500,
 		})
 		if err != nil || wCancel["decision"] != "cancelled" {
@@ -316,7 +316,7 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// Now inv2 succeeds on Engine A!
-		w2, err := wsA.send("can", map[string]any{
+		w2, err := rpcA.send("can", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "invocationId": inv2, "timeoutMs": 500,
 		})
 		if err != nil || w2["decision"] != "allowed" {
@@ -325,9 +325,9 @@ module.exports = rulebook("parity_flow", [
 
 		// Record ship_order bound to inv2 on Engine B.
 		now = time.Now().UTC().Format(time.RFC3339Nano)
-		rShip, err := wsB.send("recordThreadEvent", map[string]any{
+		rShip, err := rpcB.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "status": "success",
-			"type": "managed", "actor": "merchant", "startedAt": now, "finishedAt": now,
+			"type": "managed", "startedAt": now, "finishedAt": now,
 			"invocationId": inv2, "idempotencyKey": uuid.NewString(),
 			"context": map[string]string{"tracking": "TRK-1"},
 		})
@@ -336,9 +336,9 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// Reusing bound/consumed inv2 on a second step must fail!
-		rReuse, err := wsA.send("recordThreadEvent", map[string]any{
+		rReuse, err := rpcA.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "status": "success",
-			"type": "managed", "actor": "merchant", "startedAt": now, "finishedAt": now,
+			"type": "managed", "startedAt": now, "finishedAt": now,
 			"invocationId": inv2, "idempotencyKey": uuid.NewString(),
 			"context": map[string]string{"tracking": "TRK-2"},
 		})
@@ -350,7 +350,7 @@ module.exports = rulebook("parity_flow", [
 		shipStepID := rShip["stepId"].(string)
 		deadline = time.Now().Add(5 * time.Second)
 		for {
-			res, err := wsA.send("waitFor", map[string]any{
+			res, err := rpcA.send("waitFor", map[string]any{
 				"threadId": tid, "stepName": "ship_order", "stepId": shipStepID, "timeoutMs": 500,
 			})
 			if err == nil && res["decision"] == "passed" {
@@ -362,7 +362,7 @@ module.exports = rulebook("parity_flow", [
 			time.Sleep(10 * time.Millisecond)
 		}
 
-		if te, err := wsA.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"}); err != nil || te["status"] != "success" {
+		if te, err := rpcA.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"}); err != nil || te["status"] != "success" {
 			t.Fatalf("threadEnd: %v %v", err, te)
 		}
 	})
@@ -371,18 +371,18 @@ module.exports = rulebook("parity_flow", [
 	// 1b. Looking-back waitFor: waits on the latest report of a step from another
 	// Engine/connection, and only passes once it succeeded and every rule passed.
 	t.Run("LookBackWaitFor", func(t *testing.T) {
-		wsA := dialPerfWS(t, engineA, ownerKey, "look-a")
-		defer wsA.Close()
-		wsB := dialPerfWS(t, engineB, ownerKey, "look-b")
-		defer wsB.Close()
+		rpcA := dialPerfRPC(t, engineA, ownerKey, "look-a")
+		defer rpcA.Close()
+		rpcB := dialPerfRPC(t, engineB, ownerKey, "look-b")
+		defer rpcB.Close()
 
-		st, err := wsA.send("startThread", map[string]any{"label": "look-back", "rulebookName": "parity_flow", "role": "merchant"})
+		st, err := rpcA.send("startThread", map[string]any{"label": "look-back", "rulebookName": "parity_flow", "role": "merchant"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("startThread: %v %v", err, st)
 		}
 		tid := st["threadId"].(string)
 
-		notYet, err := wsB.send("waitFor", map[string]any{"threadId": tid, "stepName": "take_payment"})
+		notYet, err := rpcB.send("waitFor", map[string]any{"threadId": tid, "stepName": "take_payment"})
 		if err != nil || notYet["decision"] != "pending" {
 			t.Fatalf("waitFor before the step happened should be pending: %v %v", err, notYet)
 		}
@@ -393,9 +393,9 @@ module.exports = rulebook("parity_flow", [
 		record := func(status, amount string) {
 			t.Helper()
 			now := time.Now().UTC().Format(time.RFC3339Nano)
-			rec, err := wsA.send("recordThreadEvent", map[string]any{
+			rec, err := rpcA.send("recordThreadEvent", map[string]any{
 				"threadId": tid, "stepName": "take_payment", "status": status,
-				"type": "managed", "actor": "merchant", "startedAt": now, "finishedAt": now,
+				"type": "managed", "startedAt": now, "finishedAt": now,
 				"idempotencyKey": uuid.NewString(), "context": map[string]string{"amount": amount},
 			})
 			if err != nil || rec["status"] != "success" {
@@ -406,7 +406,7 @@ module.exports = rulebook("parity_flow", [
 			t.Helper()
 			deadline := time.Now().Add(5 * time.Second)
 			for {
-				res, err := wsB.send("waitFor", map[string]any{"threadId": tid, "stepName": "take_payment"})
+				res, err := rpcB.send("waitFor", map[string]any{"threadId": tid, "stepName": "take_payment"})
 				if err != nil {
 					t.Fatalf("waitFor: %v", err)
 				}
@@ -424,7 +424,7 @@ module.exports = rulebook("parity_flow", [
 		// step was reported as failed, so it isn't correct even though rules passed.
 		blocked := make(chan map[string]any, 1)
 		go func() {
-			res, err := wsB.send("waitFor", map[string]any{
+			res, err := rpcB.send("waitFor", map[string]any{
 				"threadId": tid, "stepName": "take_payment", "await": true, "timeoutMs": 5000, "requestId": "look-blocked",
 			})
 			if err != nil {
@@ -455,20 +455,20 @@ module.exports = rulebook("parity_flow", [
 	})
 
 	t.Run("MultiPartyJoinAndRoleConflict", func(t *testing.T) {
-		wsOwner := dialPerfWS(t, engineA, ownerKey, "owner-svc")
-		defer wsOwner.Close()
-		wsCarrier := dialPerfWS(t, engineB, carrierKey, "carrier-svc")
-		defer wsCarrier.Close()
-		wsIntruder := dialPerfWS(t, engineA, intruderKey, "intruder-svc")
-		defer wsIntruder.Close()
+		rpcOwner := dialPerfRPC(t, engineA, ownerKey, "owner-svc")
+		defer rpcOwner.Close()
+		rpcCarrier := dialPerfRPC(t, engineB, carrierKey, "carrier-svc")
+		defer rpcCarrier.Close()
+		rpcIntruder := dialPerfRPC(t, engineA, intruderKey, "intruder-svc")
+		defer rpcIntruder.Close()
 
-		st, err := wsOwner.send("startThread", map[string]any{"label": "multi-party", "rulebookName": "parity_flow", "role": "merchant"})
+		st, err := rpcOwner.send("startThread", map[string]any{"label": "multi-party", "rulebookName": "parity_flow", "role": "merchant"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("startThread: %v %v", err, st)
 		}
 		tid := st["threadId"].(string)
 
-		inv, err := wsOwner.send("inviteParty", map[string]any{
+		inv, err := rpcOwner.send("inviteParty", map[string]any{
 			"role": "carrier", "accessLevel": "participant", "expiresIn": "1h",
 		})
 		if err != nil || inv["status"] != "success" || inv["threadToken"] == "" {
@@ -477,38 +477,38 @@ module.exports = rulebook("parity_flow", [
 		token := inv["threadToken"].(string)
 
 		// Carrier joins via token on Engine B.
-		joined, err := wsCarrier.send("joinThread", map[string]any{"threadToken": token})
+		joined, err := rpcCarrier.send("joinThread", map[string]any{"threadToken": token})
 		if err != nil || joined["status"] != "success" {
 			t.Fatalf("joinThread carrier on B: %v %v", err, joined)
 		}
 
 		// Intruder tries to steal the same "carrier" role on Engine A -> rejected!
-		conflict, err := wsIntruder.send("joinThread", map[string]any{"threadToken": token})
+		conflict, err := rpcIntruder.send("joinThread", map[string]any{"threadToken": token})
 		if err != nil || conflict["status"] != "error" {
 			t.Fatalf("expected role conflict error for intruder, got err=%v resp=%v", err, conflict)
 		}
 
 		// Carrier can now record a step on Engine B.
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		rec, err := wsCarrier.send("recordThreadEvent", map[string]any{
+		rec, err := rpcCarrier.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "take_payment", "status": "success",
-			"type": "managed", "actor": "carrier", "startedAt": now, "finishedAt": now,
+			"type": "managed", "startedAt": now, "finishedAt": now,
 			"idempotencyKey": uuid.NewString(), "context": map[string]string{"amount": "99"},
 		})
 		if err != nil || rec["status"] != "success" {
 			t.Fatalf("carrier record step on B: %v %v", err, rec)
 		}
-		_, _ = wsOwner.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
+		_, _ = rpcOwner.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
 	})
 
 	// 3. Standalone addRefs on Engine A immediately invalidates ThreadMirror on Engine B.
 	t.Run("AddRefsAndCrossInstanceVisibility", func(t *testing.T) {
-		wsA := dialPerfWS(t, engineA, ownerKey, "refs-a")
-		defer wsA.Close()
-		wsB := dialPerfWS(t, engineB, ownerKey, "refs-b")
-		defer wsB.Close()
+		rpcA := dialPerfRPC(t, engineA, ownerKey, "refs-a")
+		defer rpcA.Close()
+		rpcB := dialPerfRPC(t, engineB, ownerKey, "refs-b")
+		defer rpcB.Close()
 
-		st, err := wsA.send("startThread", map[string]any{
+		st, err := rpcA.send("startThread", map[string]any{
 			"label": "refs-test", "rulebookName": "parity_flow", "role": "merchant",
 			"refs": map[string]string{"orderId": "ord-42"},
 		})
@@ -518,7 +518,7 @@ module.exports = rulebook("parity_flow", [
 		tid := st["threadId"].(string)
 
 		// Engine B checks expedite -> denied because priority != high (caches mirror on B).
-		wd, err := wsB.send("can", map[string]any{
+		wd, err := rpcB.send("can", map[string]any{
 			"threadId": tid, "stepName": "expedite", "invocationId": uuid.NewString(), "timeoutMs": 500,
 		})
 		if err != nil || wd["decision"] != "denied" {
@@ -526,7 +526,7 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// Engine A adds priority=high ref (fires tagged pg_notify).
-		ar, err := wsA.send("addRefs", map[string]any{
+		ar, err := rpcA.send("addRefs", map[string]any{
 			"threadId": tid, "refs": map[string]string{"priority": "high"},
 		})
 		if err != nil || ar["status"] != "success" {
@@ -534,20 +534,20 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// Engine B must see the new ref and allow expedite!
-		if _, err := wsB.waitForAllowed(tid, "expedite"); err != nil {
+		if _, err := rpcB.waitForAllowed(tid, "expedite"); err != nil {
 			t.Fatalf("expected expedite allowed on B after addRefs on A: %v", err)
 		}
-		_, _ = wsA.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
+		_, _ = rpcA.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
 	})
 
 	// 4. Duplicate idempotency key rejection (same & cross-instance) + terminal thread guard.
 	t.Run("DuplicateIdempotencyAndTerminalGuard", func(t *testing.T) {
-		wsA := dialPerfWS(t, engineA, ownerKey, "idem-a")
-		defer wsA.Close()
-		wsB := dialPerfWS(t, engineB, ownerKey, "idem-b")
-		defer wsB.Close()
+		rpcA := dialPerfRPC(t, engineA, ownerKey, "idem-a")
+		defer rpcA.Close()
+		rpcB := dialPerfRPC(t, engineB, ownerKey, "idem-b")
+		defer rpcB.Close()
 
-		st, err := wsA.send("startThread", map[string]any{"label": "idem-term", "rulebookName": "parity_flow", "role": "merchant"})
+		st, err := rpcA.send("startThread", map[string]any{"label": "idem-term", "rulebookName": "parity_flow", "role": "merchant"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("startThread: %v %v", err, st)
 		}
@@ -555,9 +555,9 @@ module.exports = rulebook("parity_flow", [
 
 		fixedKey := "idem-fixed-" + uuid.NewString()
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		r1, err := wsA.send("recordThreadEvent", map[string]any{
+		r1, err := rpcA.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "take_payment", "status": "success",
-			"type": "managed", "actor": "merchant", "startedAt": now, "finishedAt": now,
+			"type": "managed", "startedAt": now, "finishedAt": now,
 			"idempotencyKey": fixedKey, "context": map[string]string{"amount": "10"},
 		})
 		if err != nil || r1["status"] != "success" {
@@ -566,9 +566,9 @@ module.exports = rulebook("parity_flow", [
 
 		// The receipt guarantees the key is durable even while validation is pending.
 		// Duplicate on Engine A.
-		dupA, err := wsA.send("recordThreadEvent", map[string]any{
+		dupA, err := rpcA.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "take_payment", "status": "success",
-			"type": "managed", "actor": "merchant", "startedAt": now, "finishedAt": now,
+			"type": "managed", "startedAt": now, "finishedAt": now,
 			"idempotencyKey": fixedKey, "context": map[string]string{"amount": "10"},
 		})
 		if err != nil || dupA["status"] != "error" || dupA["isDuplicate"] != true {
@@ -576,9 +576,9 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// Duplicate on Engine B.
-		dupB, err := wsB.send("recordThreadEvent", map[string]any{
+		dupB, err := rpcB.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "take_payment", "status": "success",
-			"type": "managed", "actor": "merchant", "startedAt": now, "finishedAt": now,
+			"type": "managed", "startedAt": now, "finishedAt": now,
 			"idempotencyKey": fixedKey, "context": map[string]string{"amount": "10"},
 		})
 		if err != nil || dupB["status"] != "error" || dupB["isDuplicate"] != true {
@@ -586,21 +586,21 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// End thread on Engine A -> Engine B must reject both new steps AND second threadEnd.
-		if te, err := wsA.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"}); err != nil || te["status"] != "success" {
+		if te, err := rpcA.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"}); err != nil || te["status"] != "success" {
 			t.Fatalf("threadEnd on A: %v %v", err, te)
 		}
 		time.Sleep(50 * time.Millisecond)
 
-		afterEnd, err := wsB.send("recordThreadEvent", map[string]any{
+		afterEnd, err := rpcB.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "take_payment", "status": "success",
-			"type": "managed", "actor": "merchant", "startedAt": now, "finishedAt": now,
+			"type": "managed", "startedAt": now, "finishedAt": now,
 			"idempotencyKey": uuid.NewString(), "context": map[string]string{"amount": "20"},
 		})
 		if err != nil || afterEnd["status"] != "error" {
 			t.Fatalf("expected error adding step to terminal thread on B, got err=%v resp=%v", err, afterEnd)
 		}
 
-		secondEnd, err := wsB.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
+		secondEnd, err := rpcB.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
 		if err != nil || secondEnd["status"] != "error" {
 			t.Fatalf("expected error on duplicate threadEnd on B, got err=%v resp=%v", err, secondEnd)
 		}
@@ -727,9 +727,9 @@ func checkProfileDecisionAcrossEngines(t *testing.T, engineA, engineB, key strin
 	post(engineA+"/v1/profiles/sync", map[string]any{"source": profile, "compiled": profile, "publish": true}, http.StatusCreated)
 	post(engineA+"/v1/rulebooks/sync", map[string]any{"source": rule, "compiled": rule, "publish": true}, http.StatusOK)
 
-	a := dialPerfWS(t, engineA, key, "profile-a")
+	a := dialPerfRPC(t, engineA, key, "profile-a")
 	defer a.Close()
-	b := dialPerfWS(t, engineB, key, "profile-b")
+	b := dialPerfRPC(t, engineB, key, "profile-b")
 	defer b.Close()
 	refs := map[string]string{"customer_id": "buyer-1"}
 	previous, err := a.send("startThread", map[string]any{"label": "first refund", "refs": refs})

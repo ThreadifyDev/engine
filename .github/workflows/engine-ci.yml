@@ -180,7 +180,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Usefused/harnest
-          ref: 3c8320e813553329c65686d78af49f84d43581de # v2.9.0
+          ref: f2194b12cea3e185dbdd7aeee93b77a2ce6c33b2 # v0.3.1
           path: .agent-compiler
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -219,7 +219,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then python_bin=threadify-agent/.harnest/environments/eval/Scripts/python.exe; fi
           "$python_bin" threadify-agent/runtime/build.py --tools-only
           go test -C threadify-agent/native ./... -count=1
-          harnest test threadify-agent --smoke --python "$python_bin"
+          harnest test threadify-agent --smoke
       - name: Build portable runtime and compiled agent
         run: |
           python threadify-agent/runtime/test_prune.py

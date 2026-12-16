@@ -10,23 +10,24 @@ import { GuideStepsPanel } from '~/components/GettingStartedGuide';
 export default function OpenTelemetrySetupGuide() {
   const engineUrl = getConfig().engineUrl;
 
-  const sampleYaml = `engine_url: ${engineUrl}
+  const sampleToml = `engine_url = "${engineUrl}"
+include = ["threadify/otel/*.toml"]
+strip_attributes = [
+  "http.request.header.authorization",
+  "db.statement",
+]
 
-listen:
-  grpc: ":4317"
-  http: ":4318"
-  admin: "127.0.0.1:4319"
+[listen]
+grpc = ":4317"
+http = ":4318"
+admin = "127.0.0.1:4319"
 
-strip_attributes:
-  - http.request.header.authorization
-  - db.statement
-
-rows:
-  - service: payments
-    operation: POST /refunds
-    ticked: true
-    step_name: issue_refund
-    thread_key_attribute: order.id`;
+[[rows]]
+service = "payments"
+operation = "POST /refunds"
+ticked = true
+step_name = "issue_refund"
+thread_key_attribute = "order.id"`;
 
   const collectorEnv = `export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="http://127.0.0.1:4318/v1/traces"
 export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/protobuf"`;
@@ -57,11 +58,12 @@ export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/protobuf"`;
       content: (
         <>
           <p className="mt-1.5 text-xs leading-5 text-stone-600">
-            Nothing is forwarded until you tick an operation in YAML or mark a span with{' '}
-            <code>threadify.step_name</code> / <code>threadify.thread_key</code>.
+            Nothing is forwarded until you tick an operation in TOML (<code>threadify-otel.toml</code> or per-service{' '}
+            <code>threadify/otel/*.toml</code>) or mark a span with <code>threadify.step_name</code> /{' '}
+            <code>threadify.thread_key</code>.
           </p>
-          <CopyableCommand command="threadify otel init" compact />
-          <CopyableCommand command={sampleYaml} compact />
+          <CopyableCommand command="threadify-otel init" compact />
+          <CopyableCommand command={sampleToml} compact />
         </>
       ),
     },
@@ -72,7 +74,7 @@ export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/protobuf"`;
           <p className="mt-1.5 text-xs leading-5 text-stone-600">
             Uses your saved <code>threadify login</code> credentials or <code>THREADIFY_API_KEY</code>.
           </p>
-          <CopyableCommand command={`THREADIFY_API_URL=${engineUrl} threadify otel start --config threadify-otel.yaml`} compact />
+          <CopyableCommand command={`THREADIFY_API_URL=${engineUrl} threadify-otel start --config threadify-otel.toml`} compact />
         </>
       ),
     },
@@ -83,9 +85,10 @@ export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/protobuf"`;
           <CopyableCommand command={collectorEnv} compact />
           <p className="mt-1.5 text-xs leading-5 text-stone-600">
             See every observed <code>(service, operation)</code> and attribute key without leaving your network, then
-            add the ones you want to <code>threadify-otel.yaml</code> (send <code>SIGHUP</code> to hot-reload):
+            add the ones you want to <code>threadify-otel.toml</code> or <code>threadify/otel/&lt;service&gt;.toml</code>{' '}
+            (send <code>SIGHUP</code> to hot-reload):
           </p>
-          <CopyableCommand command="threadify otel operations" compact />
+          <CopyableCommand command="threadify-otel operations" compact />
         </>
       ),
     },

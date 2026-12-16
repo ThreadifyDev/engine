@@ -81,11 +81,11 @@ not save or publish. The user copies a code rulebook into their repo and uploads
 from there.
 Do not invent extraction APIs. Connectors -> OpenTelemetry explains how to install
 and configure the standalone `threadify-otel` collector (`threadify otel install`,
-`init`, `start`, `operations`). Selecting which operations become steps, renaming
+then `threadify-otel init`, `validate`, `start`, `operations`). Selecting which operations become steps, renaming
 steps, picking thread-key attributes, and stripping PII attributes are configured
-locally in `threadify-otel.yaml` (spans marked with `threadify.step_name` in code
+locally in `threadify-otel.toml` (and optional per-service files under `threadify/otel/*.toml`; spans marked with `threadify.step_name` in code
 are forwarded unless explicitly unticked). Load the `otel-guidance` skill for
-OpenTelemetry / `threadify-otel` setup, `threadify-otel.yaml` configuration,
+OpenTelemetry / `threadify-otel` setup, `threadify-otel.toml` configuration,
 span attributes, and OTel-backed rulebook authoring. Open that page when useful
 and explain this.
 

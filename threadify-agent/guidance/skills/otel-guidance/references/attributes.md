@@ -1,7 +1,7 @@
 # OpenTelemetry span attributes, correlation, and config reference
 
 Detailed reference for `threadify-otel` span mapping, thread identity,
-completion semantics, span-marking snippets, and `threadify-otel.yaml`.
+completion semantics, span-marking snippets, and `threadify-otel.toml` (plus per-service `threadify/otel/*.toml` files).
 
 ## `threadify.*` span attributes
 
@@ -102,54 +102,83 @@ To gate an action *before* execution with a `before:` rule, call `can()` /
 `waitFor()` using a Threadify SDK first, stop on denial, and attach the returned
 reservation ID to the span as `threadify.invocation_id`.
 
-## Complete annotated `threadify-otel.yaml` example
+## Complete annotated `threadify-otel.toml` example
 
-```yaml
+```toml
 # Optional Engine URL (prefer THREADIFY_API_URL or `threadify login`; never commit api_key)
-# engine_url: https://threadify.example.com
+# engine_url = "https://threadify.example.com"
 
-listen:
-  grpc: ":4317"
-  http: ":4318"
-  admin: "127.0.0.1:4319"
+# Include per-service TOML files from the CLI folder (or custom globs)
+include = ["threadify/otel/*.toml"]
 
 # Use workflow.run_id -> "workflow:<id>" fallback when no explicit thread key is set
-use_workflow_run_id: true
+use_workflow_run_id = true
 
 # Strip secrets and PII locally before forwarding or tallying attribute names
-strip_attributes:
-  - http.request.header.authorization
-  - http.request.header.cookie
-  - user.email
-  - customer.ssn
-  - db.statement
+strip_attributes = [
+  "http.request.header.authorization",
+  "http.request.header.cookie",
+  "user.email",
+  "customer.ssn",
+  "db.statement",
+]
 
-# Global span attribute -> Threadify entity ref mappings
-refs:
-  customer.id: customer_id
-  workspace.id: workspace_id
+[listen]
+grpc = ":4317"
+http = ":4318"
+admin = "127.0.0.1:4319"
+
+# Global span attribute -> Threadify entity ref mappings (quote dotted keys!)
+[refs]
+"customer.id" = "customer_id"
+"workspace.id" = "workspace_id"
 
 # Explicit operation rules (unique per service + operation)
-rows:
-  - service: provisioning
-    operation: POST /workspaces
-    ticked: true
-    step_name: workspace_provisioned
-    thread_key_attribute: workspace.id
-    rulebook: customer_onboarding
-  - service: mailer
-    operation: send_welcome_email
-    ticked: true
-    step_name: welcome_sent
-    thread_key_attribute: workspace.id
-  - service: payments
-    operation: GET /internal/ping
-    ticked: false
+[[rows]]
+service = "provisioning"
+operation = "POST /workspaces"
+ticked = true
+step_name = "workspace_provisioned"
+thread_key_attribute = "workspace.id"
+rulebook = "customer_onboarding"
+
+[[rows]]
+service = "mailer"
+operation = "send_welcome_email"
+ticked = true
+step_name = "welcome_sent"
+thread_key_attribute = "workspace.id"
+
+[[rows]]
+service = "payments"
+operation = "GET /internal/ping"
+ticked = false
 
 # Optional fallback patterns for unmarked operations (exact, trailing *, or regex:<expr>)
-advanced:
-  include: []
-  exclude:
-    - "GET /health*"
-    - "regex:^internal\\."
+[advanced]
+include = []
+exclude = ["GET /health*", "regex:^internal\\."]
+```
+
+## Optional per-service file example (`threadify/otel/payments.toml`)
+
+```toml
+# Optional service scope: rows inherit `service`, and strip_attributes / [refs] / [advanced]
+# apply only to spans from "payments" (merged with global bridge settings).
+service = "payments"
+strip_attributes = ["card.last4"]
+
+[refs]
+"payment.id" = "payment_id"
+
+[[rows]]
+operation = "POST /refunds"
+ticked = true
+step_name = "issue_refund"
+thread_key_attribute = "order.id"
+rulebook = "refund_review"
+
+[advanced]
+include = []
+exclude = ["GET /payments/health*"]
 ```

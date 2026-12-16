@@ -29,15 +29,14 @@ func setupSingleCompanyTestUser(t *testing.T) *enginetest.TestUser {
 	return &enginetest.TestUser{ID: userID, Email: email, Token: token, ApiKey: apiKey, CompanyID: companyID, ServiceAccountID: serviceAccountID}
 }
 
-func TestWebSocket_RulebookFreeCompletion_VisibleInGraphQL(t *testing.T) {
+func TestSDKRPC_RulebookFreeCompletion_VisibleInGraphQL(t *testing.T) {
 	user := setupSingleCompanyTestUser(t)
-	conn := wsConnectAndAuth(t, user.ApiKey)
+	client := grpcConnectAndAuth(t, user.ApiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	start := client.Call(t, map[string]any{
 		"action": "startThread",
 		"label":  "completion consistency test",
 	})
-	start := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
 	require.Equal(t, "success", start["status"], "%v", start)
 	threadID, ok := start["threadId"].(string)
 	require.True(t, ok)
@@ -47,12 +46,11 @@ func TestWebSocket_RulebookFreeCompletion_VisibleInGraphQL(t *testing.T) {
 	// archived row that a combined deployment would have written.
 	dbhelpers.New(env.Postgres.Pool).CreateTestThread(t, threadID, user.CompanyID, user.ServiceAccountID, "", 0)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	ended := client.Call(t, map[string]any{
 		"action":   "threadEnd",
 		"threadId": threadID,
 		"status":   "completed",
 	})
-	ended := enginetest.ReadWSAction(t, conn, "threadEnd", 10*time.Second)
 	require.Equal(t, "success", ended["status"], "%v", ended)
 
 	require.Eventually(t, func() bool {

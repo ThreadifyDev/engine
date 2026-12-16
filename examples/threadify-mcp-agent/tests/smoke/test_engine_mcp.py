@@ -2,19 +2,17 @@
 import asyncio
 import json
 import os
-from pathlib import Path
-import runpy
 
 import pytest
 
 
-def test_threadify_mcp_reads():
+def test_threadify_mcp_reads(agent):
     if not os.environ.get("THREADIFY_API_KEY"):
         pytest.skip("Set THREADIFY_API_KEY for the live MCP smoke test")
 
     async def exercise():
-        factory = runpy.run_path(str(Path(__file__).resolve().parents[2] / "mcp/threadify.py"))["client"]
-        toolset = factory().to_adk_toolset()
+        # Exercise the MCP toolset Harnest registered on the compiled ADK agent.
+        (toolset,) = agent.tools
         try:
             tools = {tool.name: tool for tool in await toolset.get_tools()}
             search = next(tool for name, tool in tools.items() if name.endswith("search_threads"))

@@ -2,7 +2,6 @@ package engine
 
 import (
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -11,17 +10,15 @@ import (
 	"threadify-go/shared/teams"
 )
 
-func startThreadViaWS(t *testing.T, apiKey, rulebookName, role string) string {
+func startThreadViaGRPC(t *testing.T, apiKey, rulebookName, role string) string {
 	t.Helper()
-	conn := wsConnectAndAuth(t, apiKey)
+	client := grpcConnectAndAuth(t, apiKey)
 
-	enginetest.SendWSJSON(t, conn, map[string]interface{}{
+	resp := client.Call(t, map[string]any{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
 		"role":         role,
 	})
-
-	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	require.Equal(t, "success", resp["status"], "startThread resp: %v", resp)
 	threadID, _ := resp["threadId"].(string)
 	require.NotEmpty(t, threadID)
@@ -45,8 +42,8 @@ func TestGraphQL_Thread_CrossTeamDenied(t *testing.T) {
 	_, err = env.Postgres.Pool.Exec(t.Context(), "UPDATE service_accounts SET team_id=$1 WHERE id=$2", team.ID, userB.ServiceAccountID)
 	require.NoError(t, err)
 
-	name := wsRecordRulebook(t, userA, false)
-	id := startThreadViaWS(t, userA.ApiKey, name, "actor1")
+	name := rpcRecordRulebook(t, userA, false)
+	id := startThreadViaGRPC(t, userA.ApiKey, name, "actor1")
 	// This test Engine runs without the archiver.
 	dbhelpers.New(env.Postgres.Pool).CreateTestThread(t, id, userA.CompanyID, userA.ServiceAccountID, name, 1)
 

@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	promdto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/metrics"
 	"github.com/threadify/engine/internal/sdkpb"
 	"go.uber.org/zap"
 	sharedauth "threadify-go/shared/auth"
@@ -66,8 +68,8 @@ func (s *rpcTestService) AwaitWait(ctx context.Context, req domain.WaitRequest, 
 func rpcTestServer(t *testing.T) (*SDKRPCHandler, *rpcTestService, *httptest.Server) {
 	t.Helper()
 	svc := &rpcTestService{waits: make(chan domain.WaitRequest, 8), records: make(chan *domain.RecordEventCmd, 8)}
-	ws := NewWebSocketHandler(svc, nil, nil, nil, nil, rpcTestPlan{}, &config.WebSocketConfig{ReadDeadlineSeconds: 60}, zap.NewNop())
-	rpc := NewSDKRPCHandler(ws)
+	dispatcher := NewSDKDispatcher(svc, nil, nil, nil, nil, rpcTestPlan{}, &config.SDKConfig{ReadDeadlineSeconds: 60}, zap.NewNop())
+	rpc := NewSDKRPCHandler(dispatcher)
 	server := httptest.NewUnstartedServer(rpc.Wrap(http.NotFoundHandler()))
 	server.EnableHTTP2 = true
 	server.StartTLS()
@@ -96,6 +98,13 @@ func rpcConnect(t *testing.T, server *httptest.Server, options ...connect.Client
 	return response.Msg.SessionId
 }
 
+func activeConnectionsGauge(t *testing.T) float64 {
+	t.Helper()
+	var m promdto.Metric
+	require.NoError(t, metrics.ActiveConnections.Write(&m))
+	return m.GetGauge().GetValue()
+}
+
 func TestSDKRPCNativeAndWebUseSameOperations(t *testing.T) {
 	for _, protocol := range []struct {
 		name   string
@@ -103,7 +112,9 @@ func TestSDKRPCNativeAndWebUseSameOperations(t *testing.T) {
 	}{{"grpc", connect.WithGRPC()}, {"grpc_web", connect.WithGRPCWeb()}} {
 		t.Run(protocol.name, func(t *testing.T) {
 			handler, svc, server := rpcTestServer(t)
+			activeBefore := activeConnectionsGauge(t)
 			session := rpcConnect(t, server, protocol.option)
+			require.Equal(t, activeBefore+1, activeConnectionsGauge(t))
 			started, err := rpcClient[sdkpb.StartThreadRequest](server, "StartThread", protocol.option).CallUnary(context.Background(), rpcRequest(&sdkpb.StartThreadRequest{
 				RequestId: "create", ThreadKey: "order:123", Label: "Order", Refs: map[string]string{"customer": "42"},
 			}, session))
@@ -130,6 +141,7 @@ func TestSDKRPCNativeAndWebUseSameOperations(t *testing.T) {
 			_, err = rpcClient[sdkpb.EmptyRequest](server, "CloseConnection", protocol.option).CallUnary(context.Background(), rpcRequest(&sdkpb.EmptyRequest{}, session))
 			require.NoError(t, err)
 			require.Empty(t, handler.snapshot())
+			require.Equal(t, activeBefore, activeConnectionsGauge(t))
 			require.EqualValues(t, 1, svc.closed.Load())
 		})
 	}
@@ -159,9 +171,9 @@ func TestSDKRPCWaitCancellationDoesNotBlockOtherOperations(t *testing.T) {
 		t.Fatal("cancellation did not reach RPC")
 	}
 	require.Eventually(t, func() bool {
-		handler.ws.waitMu.Lock()
-		defer handler.ws.waitMu.Unlock()
-		return handler.ws.activeWaits == 0
+		handler.dispatcher.waitMu.Lock()
+		defer handler.dispatcher.waitMu.Unlock()
+		return handler.dispatcher.activeWaits == 0
 	}, time.Second, time.Millisecond)
 	_, err = rpcClient[sdkpb.StartThreadRequest](server, "StartThread", connect.WithGRPC()).CallUnary(context.Background(), rpcRequest(&sdkpb.StartThreadRequest{ThreadKey: "after-cancel"}, session))
 	require.NoError(t, err)
@@ -178,7 +190,7 @@ func TestSDKRPCWatchReadyPushAndDisconnectCleanup(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, stream.Receive())
 	require.Equal(t, "ready", stream.Msg().Data.AsMap()["action"])
-	require.NoError(t, session.ws.SendMessage(map[string]any{"action": "job_run", "runId": "run", "input": map[string]any{"count": 1}}))
+	require.NoError(t, session.session.SendMessage(map[string]any{"action": "job_run", "runId": "run", "input": map[string]any{"count": 1}}))
 	require.True(t, stream.Receive())
 	require.Equal(t, "run", stream.Msg().Data.AsMap()["runId"])
 	cancel()
@@ -193,7 +205,7 @@ func TestSDKRPCBrowserRecordsScopedStepByKey(t *testing.T) {
 	sessionID := rpcConnect(t, server, connect.WithGRPCWeb())
 	session := handler.snapshot()[0]
 	session.opMu.Lock()
-	session.ws.browserToken, session.ws.browserOrigin = "grant", origin
+	session.session.browserToken, session.session.browserOrigin = "grant", origin
 	session.opMu.Unlock()
 	handler.verifyBrowser = func(context.Context, string, string) (*sharedauth.BrowserCapability, error) {
 		return &sharedauth.BrowserCapability{
@@ -236,7 +248,7 @@ func TestSDKRPCBrowserScopeOriginRenewalAndPreflight(t *testing.T) {
 	sessionID := rpcConnect(t, server, connect.WithGRPCWeb())
 	session := handler.snapshot()[0]
 	session.opMu.Lock()
-	session.ws.browserToken, session.ws.browserOrigin = "grant", "https://app.example"
+	session.session.browserToken, session.session.browserOrigin = "grant", "https://app.example"
 	session.opMu.Unlock()
 	handler.verifyBrowser = func(_ context.Context, token, origin string) (*sharedauth.BrowserCapability, error) {
 		if origin != "https://app.example" {
@@ -273,7 +285,7 @@ func TestSDKRPCBrowserScopeOriginRenewalAndPreflight(t *testing.T) {
 	_, err = rpcClient[sdkpb.RenewBrowserTokenRequest](server, "RenewBrowserToken", connect.WithGRPCWeb()).CallUnary(context.Background(), renewal)
 	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	session.opMu.Lock()
-	require.Equal(t, "grant", session.ws.browserToken)
+	require.Equal(t, "grant", session.session.browserToken)
 	session.opMu.Unlock()
 	renewal.Msg.BrowserToken = "renewed"
 	_, err = rpcClient[sdkpb.RenewBrowserTokenRequest](server, "RenewBrowserToken", connect.WithGRPCWeb()).CallUnary(context.Background(), renewal)

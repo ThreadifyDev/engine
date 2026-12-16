@@ -91,7 +91,7 @@ restarts. **Use config default** removes that override. YAML changes take effect
 after restarting the Engine; UI changes take effect immediately.
 
 The JavaScript SDK accepts this one address as `engineUrl` and derives its
-WebSocket and GraphQL routes. The MCP address appears in collapsed
+gRPC (`threadify.v1.ThreadifyService`) and GraphQL routes. The MCP address appears in collapsed
 setup sections, while OpenTelemetry traces are bridged via standalone `threadify-otel`. Reverse-proxy path prefixes are supported;
 the proxy must strip the prefix before forwarding requests to the Engine.
 The public URL is an advertised client address. It does not configure DNS, TLS,
@@ -248,7 +248,7 @@ company; user authentication still uses the configured identity provider.
 
 ## Runtime modes
 
-| Mode | Engine HTTP/WebSockets | Persistence workers |
+| Mode | Engine HTTP/gRPC | Persistence workers |
 | --- | --- | --- |
 | `--mode combined` (default) | Yes | Yes, when `archiver.enabled: true` |
 | `--mode engine` | Yes | No |
@@ -410,7 +410,7 @@ Run engine unit tests with `go test -race ./...`. Broker and persistence tests
 include real embedded JetStream restart/replay and storage-capacity checks.
 
 The opt-in executable smoke test launches the compiled binary from a temporary
-folder, provisions isolated test identities, creates threads over WebSockets,
+folder, provisions isolated test identities, creates threads over gRPC,
 shuts down with a connection open, restarts, and checks the PostgreSQL rows.
 Use a disposable PostgreSQL instance only (the test initializes schema
 and writes test records):

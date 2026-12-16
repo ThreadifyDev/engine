@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -24,7 +23,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/spf13/viper"
@@ -129,50 +127,32 @@ func summarizeMs(samples []float64) perfPercentiles {
 
 func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
 
-type perfWS struct {
-	conn *websocket.Conn
+type perfRPC struct {
+	client *grpcTestClient
 }
 
-func dialPerfWS(t testing.TB, baseURL, apiKey, svcName string) *perfWS {
+func dialPerfRPC(t testing.TB, baseURL, apiKey, svcName string) *perfRPC {
 	t.Helper()
-	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/threads"
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("dial %s: %v", wsURL, err)
-	}
-	p := &perfWS{conn: conn}
-	resp, err := p.send("connect", map[string]any{
+	client := newGRPCTestClient(t, baseURL)
+	resp, err := client.Send("connect", map[string]any{
 		"apiKey":           apiKey,
 		"serviceName":      svcName,
 		"subscribedEvents": []string{},
 	})
 	if err != nil || resp["status"] != "success" {
-		conn.Close()
+		client.Close()
 		t.Fatalf("connect %s failed: err=%v resp=%v", baseURL, err, resp)
 	}
-	return p
+	return &perfRPC{client: client}
 }
 
-func (p *perfWS) Close() { _ = p.conn.Close() }
+func (p *perfRPC) Close() { p.client.Close() }
 
-func (p *perfWS) send(action string, payload map[string]any) (map[string]any, error) {
-	payload["action"] = action
-	if err := p.conn.WriteJSON(payload); err != nil {
-		return nil, err
-	}
-	_ = p.conn.SetReadDeadline(time.Now().Add(15 * time.Second))
-	for {
-		var resp map[string]any
-		if err := p.conn.ReadJSON(&resp); err != nil {
-			return nil, err
-		}
-		if resp["action"] == action || resp["action"] == "error" {
-			return resp, nil
-		}
-	}
+func (p *perfRPC) send(action string, payload map[string]any) (map[string]any, error) {
+	return p.client.Send(action, payload)
 }
 
-func (p *perfWS) waitForAllowed(threadID, stepName string) (time.Duration, error) {
+func (p *perfRPC) waitForAllowed(threadID, stepName string) (time.Duration, error) {
 	start := time.Now()
 	invID := uuid.NewString()
 	deadline := start.Add(10 * time.Second)
@@ -421,11 +401,11 @@ module.exports = rulebook("refunds", [
 		var completed atomic.Int64
 
 		// Warm up connections.
-		conns := make([][]*perfWS, concurrency)
+		conns := make([][]*perfRPC, concurrency)
 		for w := 0; w < concurrency; w++ {
-			conns[w] = make([]*perfWS, len(urls))
+			conns[w] = make([]*perfRPC, len(urls))
 			for uIdx, u := range urls {
-				conns[w][uIdx] = dialPerfWS(t, u, apiKey, fmt.Sprintf("bench-w%d-e%d", w, uIdx))
+				conns[w][uIdx] = dialPerfRPC(t, u, apiKey, fmt.Sprintf("bench-w%d-e%d", w, uIdx))
 			}
 		}
 		defer func() {
@@ -448,8 +428,8 @@ module.exports = rulebook("refunds", [
 			wg.Add(1)
 			go func(workerID int) {
 				defer wg.Done()
-				wsList := conns[workerID]
-				pick := func(stepIdx int) *perfWS { return wsList[(workerID+stepIdx)%len(wsList)] }
+				rpcList := conns[workerID]
+				pick := func(stepIdx int) *perfRPC { return rpcList[(workerID+stepIdx)%len(rpcList)] }
 
 				var lStart, lDeny, lStep, lAllow, lEnd, lFull []float64
 				for range jobs {
@@ -487,7 +467,7 @@ module.exports = rulebook("refunds", [
 					t0 = time.Now()
 					r1, err := pick(0).send("recordThreadEvent", map[string]any{
 						"threadId": tid, "stepName": "take_payment", "status": "success",
-						"type": "managed", "actor": "owner", "startedAt": now, "finishedAt": now,
+						"type": "managed", "startedAt": now, "finishedAt": now,
 						"idempotencyKey": uuid.NewString(),
 						"context":        map[string]string{"amount": "100"},
 					})
@@ -510,7 +490,7 @@ module.exports = rulebook("refunds", [
 					t0 = time.Now()
 					r2, err := pick(1).send("recordThreadEvent", map[string]any{
 						"threadId": tid, "stepName": "issue_refund", "status": "success",
-						"type": "managed", "actor": "owner", "startedAt": now, "finishedAt": now,
+						"type": "managed", "startedAt": now, "finishedAt": now,
 						"idempotencyKey": uuid.NewString(),
 						"context":        map[string]string{"amount": "50"},
 					})
@@ -583,8 +563,8 @@ module.exports = rulebook("refunds", [
 
 	// Long thread (200 steps on 1 thread)
 	{
-		ws := dialPerfWS(t, engineAURL, apiKey, "long-thread")
-		st, err := ws.send("startThread", map[string]any{"label": "long-200", "rulebookName": "refunds", "role": "owner"})
+		rpc := dialPerfRPC(t, engineAURL, apiKey, "long-thread")
+		st, err := rpc.send("startThread", map[string]any{"label": "long-200", "rulebookName": "refunds", "role": "owner"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("long thread start failed: %v %v", err, st)
 		}
@@ -599,9 +579,9 @@ module.exports = rulebook("refunds", [
 			}
 			now := time.Now().UTC().Format(time.RFC3339Nano)
 			t0 := time.Now()
-			r, err := ws.send("recordThreadEvent", map[string]any{
+			r, err := rpc.send("recordThreadEvent", map[string]any{
 				"threadId": tid, "stepName": stepName, "status": "success",
-				"type": "managed", "actor": "owner", "startedAt": now, "finishedAt": now,
+				"type": "managed", "startedAt": now, "finishedAt": now,
 				"idempotencyKey": uuid.NewString(),
 				"context":        map[string]string{"amount": amt},
 			})
@@ -618,8 +598,8 @@ module.exports = rulebook("refunds", [
 				b3 = append(b3, ms)
 			}
 		}
-		_, _ = ws.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
-		ws.Close()
+		_, _ = rpc.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
+		rpc.Close()
 		report.SingleEngine.LongThread = perfLongThreadResult{
 			TotalSteps:    200,
 			Steps1To50:    summarizeMs(b1),
@@ -638,9 +618,9 @@ module.exports = rulebook("refunds", [
 		var mu sync.Mutex
 		var startS, stepS, endS, fullS []float64
 		var errCount, completed atomic.Int64
-		conns := make([]*perfWS, concurrency)
+		conns := make([]*perfRPC, concurrency)
 		for w := 0; w < concurrency; w++ {
-			conns[w] = dialPerfWS(t, engineAURL, apiKey, fmt.Sprintf("norulebook-w%d", w))
+			conns[w] = dialPerfRPC(t, engineAURL, apiKey, fmt.Sprintf("norulebook-w%d", w))
 		}
 		jobs := make(chan int, totalJobs)
 		for i := 0; i < totalJobs; i++ {
@@ -651,13 +631,13 @@ module.exports = rulebook("refunds", [
 		var wg sync.WaitGroup
 		for w := 0; w < concurrency; w++ {
 			wg.Add(1)
-			go func(ws *perfWS) {
+			go func(rpc *perfRPC) {
 				defer wg.Done()
 				var lStart, lStep, lEnd, lFull []float64
 				for range jobs {
 					wfStart := time.Now()
 					t0 := time.Now()
-					st, err := ws.send("startThread", map[string]any{"label": "no-rulebook"})
+					st, err := rpc.send("startThread", map[string]any{"label": "no-rulebook"})
 					if err != nil || st["status"] != "success" {
 						errCount.Add(1)
 						continue
@@ -668,9 +648,9 @@ module.exports = rulebook("refunds", [
 					for sIdx := 0; sIdx < 3; sIdx++ {
 						now := time.Now().UTC().Format(time.RFC3339Nano)
 						t0 = time.Now()
-						r, err := ws.send("recordThreadEvent", map[string]any{
+						r, err := rpc.send("recordThreadEvent", map[string]any{
 							"threadId": tid, "stepName": fmt.Sprintf("event_%d", sIdx), "status": "success",
-							"type": "managed", "actor": "owner", "startedAt": now, "finishedAt": now,
+							"type": "managed", "startedAt": now, "finishedAt": now,
 							"idempotencyKey": uuid.NewString(),
 							"context":        map[string]string{"idx": fmt.Sprintf("%d", sIdx)},
 						})
@@ -685,7 +665,7 @@ module.exports = rulebook("refunds", [
 						continue
 					}
 					t0 = time.Now()
-					te, err := ws.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
+					te, err := rpc.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
 					if err != nil || te["status"] != "success" {
 						errCount.Add(1)
 						continue
@@ -732,13 +712,13 @@ module.exports = rulebook("refunds", [
 
 	// B1. Same-thread cross-instance ping-pong (50 iterations)
 	{
-		wsA := dialPerfWS(t, engineAURL, apiKey, "ping-a")
-		wsB := dialPerfWS(t, engineBURL, apiKey, "ping-b")
+		rpcA := dialPerfRPC(t, engineAURL, apiKey, "ping-a")
+		rpcB := dialPerfRPC(t, engineBURL, apiKey, "ping-b")
 		var wakeS, recS, fullS []float64
 		errs := 0
 		for i := 0; i < 50; i++ {
 			tFull := time.Now()
-			st, err := wsA.send("startThread", map[string]any{"label": "ping-pong", "rulebookName": "refunds", "role": "owner"})
+			st, err := rpcA.send("startThread", map[string]any{"label": "ping-pong", "rulebookName": "refunds", "role": "owner"})
 			if err != nil || st["status"] != "success" {
 				errs++
 				continue
@@ -747,9 +727,9 @@ module.exports = rulebook("refunds", [
 
 			now := time.Now().UTC().Format(time.RFC3339Nano)
 			tStep := time.Now()
-			r1, err := wsA.send("recordThreadEvent", map[string]any{
+			r1, err := rpcA.send("recordThreadEvent", map[string]any{
 				"threadId": tid, "stepName": "take_payment", "status": "success",
-				"type": "managed", "actor": "owner", "startedAt": now, "finishedAt": now,
+				"type": "managed", "startedAt": now, "finishedAt": now,
 				"idempotencyKey": uuid.NewString(),
 				"context":        map[string]string{"amount": "100"},
 			})
@@ -760,7 +740,7 @@ module.exports = rulebook("refunds", [
 			recS = append(recS, float64(time.Since(tStep).Microseconds())/1000.0)
 
 			// Immediately ask Engine B for waitFor("ship_order") -> must see Engine A's step via shared PostgreSQL!
-			waDur, err := wsB.waitForAllowed(tid, "ship_order")
+			waDur, err := rpcB.waitForAllowed(tid, "ship_order")
 			if err != nil {
 				errs++
 				continue
@@ -769,9 +749,9 @@ module.exports = rulebook("refunds", [
 
 			now = time.Now().UTC().Format(time.RFC3339Nano)
 			tStep = time.Now()
-			r2, err := wsB.send("recordThreadEvent", map[string]any{
+			r2, err := rpcB.send("recordThreadEvent", map[string]any{
 				"threadId": tid, "stepName": "issue_refund", "status": "success",
-				"type": "managed", "actor": "owner", "startedAt": now, "finishedAt": now,
+				"type": "managed", "startedAt": now, "finishedAt": now,
 				"idempotencyKey": uuid.NewString(),
 				"context":        map[string]string{"amount": "40"},
 			})
@@ -781,11 +761,11 @@ module.exports = rulebook("refunds", [
 			}
 			recS = append(recS, float64(time.Since(tStep).Microseconds())/1000.0)
 
-			_, _ = wsA.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
+			_, _ = rpcA.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
 			fullS = append(fullS, float64(time.Since(tFull).Microseconds())/1000.0)
 		}
-		wsA.Close()
-		wsB.Close()
+		rpcA.Close()
+		rpcB.Close()
 		report.TwoEngine.PingPong = perfPingPongResult{
 			Iterations:        50,
 			CrossInstanceWake: summarizeMs(wakeS),
@@ -806,23 +786,23 @@ module.exports = rulebook("refunds", [
 
 	// B3. Mid-thread failover: start & record take_payment on Engine A -> SIGTERM Engine A -> finish on Engine B
 	{
-		wsA := dialPerfWS(t, engineAURL, apiKey, "failover-a")
-		st, err := wsA.send("startThread", map[string]any{"label": "failover", "rulebookName": "refunds", "role": "owner"})
+		rpcA := dialPerfRPC(t, engineAURL, apiKey, "failover-a")
+		st, err := rpcA.send("startThread", map[string]any{"label": "failover", "rulebookName": "refunds", "role": "owner"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("failover start: %v %v", err, st)
 		}
 		tid := st["threadId"].(string)
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		r1, err := wsA.send("recordThreadEvent", map[string]any{
+		r1, err := rpcA.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "take_payment", "status": "success",
-			"type": "managed", "actor": "owner", "startedAt": now, "finishedAt": now,
+			"type": "managed", "startedAt": now, "finishedAt": now,
 			"idempotencyKey": uuid.NewString(),
 			"context":        map[string]string{"amount": "100"},
 		})
 		if err != nil || r1["status"] != "success" {
 			t.Fatalf("failover step1: %v %v", err, r1)
 		}
-		wsA.Close()
+		rpcA.Close()
 
 		// Wait briefly for step validation on Engine A before shutting it down cleanly.
 		time.Sleep(200 * time.Millisecond)
@@ -832,26 +812,26 @@ module.exports = rulebook("refunds", [
 		}
 
 		tResume := time.Now()
-		wsB := dialPerfWS(t, engineBURL, apiKey, "failover-b")
-		if _, err := wsB.waitForAllowed(tid, "ship_order"); err != nil {
+		rpcB := dialPerfRPC(t, engineBURL, apiKey, "failover-b")
+		if _, err := rpcB.waitForAllowed(tid, "ship_order"); err != nil {
 			t.Fatalf("failover waitFor on Engine B failed: %v", err)
 		}
 		now = time.Now().UTC().Format(time.RFC3339Nano)
-		r2, err := wsB.send("recordThreadEvent", map[string]any{
+		r2, err := rpcB.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "issue_refund", "status": "success",
-			"type": "managed", "actor": "owner", "startedAt": now, "finishedAt": now,
+			"type": "managed", "startedAt": now, "finishedAt": now,
 			"idempotencyKey": uuid.NewString(),
 			"context":        map[string]string{"amount": "25"},
 		})
 		if err != nil || r2["status"] != "success" {
 			t.Fatalf("failover step2 on Engine B failed: %v %v", err, r2)
 		}
-		te, err := wsB.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
+		te, err := rpcB.send("threadEnd", map[string]any{"threadId": tid, "status": "completed"})
 		if err != nil || te["status"] != "success" {
 			t.Fatalf("failover threadEnd on Engine B failed: %v %v", err, te)
 		}
 		resumeDur := time.Since(tResume)
-		wsB.Close()
+		rpcB.Close()
 
 		report.TwoEngine.MidThreadFail = perfFailoverResult{
 			Passed:           true,

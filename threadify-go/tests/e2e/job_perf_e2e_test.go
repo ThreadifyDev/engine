@@ -24,11 +24,11 @@ import (
 
 	"threadify-go/shared/testutil/registryfixture"
 
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/pkg/ledger"
+	"github.com/threadify/engine/tests/internal/enginetest"
 	"github.com/threadify/engine/tests/internal/testenv"
 )
 
@@ -292,38 +292,21 @@ export default rulebook("baseline_orders", [
 	require.Contains(t, graphASCII, "shipment_dispatched")
 	require.Contains(t, graphASCII, "verify_shipment_and_complete")
 
-	// 4. Helper to drive concurrent WebSocket workers against Threadify Engine.
-	wsURL := strings.Replace(base, "http://", "ws://", 1) + "/threads"
-	openWorkerWS := func(workerID int) *websocket.Conn {
-		ws, _, dialErr := websocket.DefaultDialer.Dial(wsURL, nil)
+	// 4. Helper to drive concurrent gRPC workers against Threadify Engine.
+	openWorkerRPC := func(workerID int) *enginetest.GRPCClient {
+		rpc, dialErr := enginetest.NewGRPCClient(base)
 		require.NoError(t, dialErr)
-		require.NoError(t, ws.WriteJSON(map[string]any{
-			"action":      "connect",
-			"apiKey":      apiKey,
-			"serviceName": fmt.Sprintf("checkout-svc-%d", workerID),
-		}))
-		_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
-		var reply map[string]any
-		require.NoError(t, ws.ReadJSON(&reply))
-		require.Equal(t, "success", reply["status"])
-		return ws
+		rpc.Connect(t, apiKey, fmt.Sprintf("checkout-svc-%d", workerID))
+		return rpc
 	}
 
-	wsRoundTrip := func(ws *websocket.Conn, payload map[string]any) (map[string]any, time.Duration, error) {
+	rpcRoundTrip := func(rpc *enginetest.GRPCClient, payload map[string]any) (map[string]any, time.Duration, error) {
 		start := time.Now()
-		if err := ws.WriteJSON(payload); err != nil {
+		reply, err := rpc.CallRaw(ctx, payload)
+		if err != nil {
 			return nil, 0, err
 		}
-		_ = ws.SetReadDeadline(time.Now().Add(20 * time.Second))
-		for {
-			var reply map[string]any
-			if err := ws.ReadJSON(&reply); err != nil {
-				return nil, 0, err
-			}
-			if reply["action"] == payload["action"] {
-				return reply, time.Since(start), nil
-			}
-		}
+		return reply, time.Since(start), nil
 	}
 
 	// Stage A: Baseline ingestion latency (120 threads, rulebook WITHOUT job triggers)
@@ -338,13 +321,13 @@ export default rulebook("baseline_orders", [
 		close(jobs)
 		var wg sync.WaitGroup
 		for w := range workers {
-			ws := openWorkerWS(w)
+			rpc := openWorkerRPC(w)
 			wg.Add(1)
-			go func(conn *websocket.Conn) {
+			go func(conn *enginetest.GRPCClient) {
 				defer wg.Done()
 				defer conn.Close()
 				for idx := range jobs {
-					started, _, sErr := wsRoundTrip(conn, map[string]any{
+					started, _, sErr := rpcRoundTrip(conn, map[string]any{
 						"action":       "startThread",
 						"label":        fmt.Sprintf("base-%d", idx),
 						"rulebookName": "baseline_orders",
@@ -357,7 +340,7 @@ export default rulebook("baseline_orders", [
 					}
 					tid := started["threadId"].(string)
 					now := time.Now().UTC().Format(time.RFC3339Nano)
-					_, dur, rErr := wsRoundTrip(conn, map[string]any{
+					_, dur, rErr := rpcRoundTrip(conn, map[string]any{
 						"action":         "recordThreadEvent",
 						"threadId":       tid,
 						"stepName":       "payment_captured",
@@ -374,7 +357,7 @@ export default rulebook("baseline_orders", [
 					}
 					baselineIngestLat[idx] = dur
 				}
-			}(ws)
+			}(rpc)
 		}
 		wg.Wait()
 	}
@@ -406,9 +389,9 @@ export default rulebook("baseline_orders", [
 		close(jobs)
 		var wg sync.WaitGroup
 		for w := range workers {
-			ws := openWorkerWS(100 + w)
+			rpc := openWorkerRPC(100 + w)
 			wg.Add(1)
-			go func(conn *websocket.Conn) {
+			go func(conn *enginetest.GRPCClient) {
 				defer wg.Done()
 				defer conn.Close()
 				for idx := range jobs {
@@ -418,7 +401,7 @@ export default rulebook("baseline_orders", [
 						"customer_id": fmt.Sprintf("cust_%04d", idx%50),
 						"seller_id":   fmt.Sprintf("seller_%04d", idx%20),
 					}
-					started, _, sErr := wsRoundTrip(conn, map[string]any{
+					started, _, sErr := rpcRoundTrip(conn, map[string]any{
 						"action":       "startThread",
 						"label":        fmt.Sprintf("order-%04d", idx),
 						"rulebookName": "order_fulfillment",
@@ -440,7 +423,7 @@ export default rulebook("baseline_orders", [
 					}
 					now := time.Now().UTC()
 					submitAt[idx] = now
-					_, dur, rErr := wsRoundTrip(conn, map[string]any{
+					_, dur, rErr := rpcRoundTrip(conn, map[string]any{
 						"action":         "recordThreadEvent",
 						"threadId":       tid,
 						"stepName":       stepName,
@@ -457,7 +440,7 @@ export default rulebook("baseline_orders", [
 					}
 					wfIngestLat[idx] = dur
 				}
-			}(ws)
+			}(rpc)
 		}
 		wg.Wait()
 	}
@@ -565,7 +548,7 @@ export default rulebook("baseline_orders", [
 	t.Logf("\n================================================================================"+
 		"\n  THREADIFY SAMPLE SERVICE + JOBS PERFORMANCE REPORT"+
 		"\n================================================================================"+
-		"\n  Concurrency:                  %d WebSocket SDK workers"+
+		"\n  Concurrency:                  %d gRPC SDK workers"+
 		"\n  Workload:                     %d threads (%d happy-path orders, %d violation holds)"+
 		"\n  Total Ledger Steps Recorded:  %d steps (%d SDK + %d job steps)"+
 		"\n  Total Outbound HTTP Calls:    %d partner API calls (0 failed, 0 missing Idempotency-Key)"+

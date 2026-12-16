@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -25,7 +26,6 @@ import (
 	natsserver "github.com/nats-io/nats-server/v2/server"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 )
@@ -215,15 +215,7 @@ func runStandaloneWorkload(t *testing.T, shared bool, workload func(*testing.T, 
 			t.Fatal(err)
 		}
 		stopJoiner = start(joinPath, joinURL)
-		targets := []*httputil.ReverseProxy{}
-		for _, address := range []string{baseURL, joinURL} {
-			u, _ := url.Parse(address)
-			targets = append(targets, httputil.NewSingleHostReverseProxy(u))
-		}
-		var requests atomic.Uint64
-		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { targets[requests.Add(1)%2].ServeHTTP(w, r) }))
-		t.Cleanup(proxy.Close)
-		apiURL = proxy.URL
+		apiURL = startSharedProxy(t, baseURL, joinURL)
 	}
 	fixtureTimeout := 150 * time.Second
 	if os.Getenv("THREADIFY_HARNEST_TEST_PYTHON") != "" {
@@ -292,67 +284,22 @@ func runStandaloneWorkload(t *testing.T, shared bool, workload func(*testing.T, 
 		stop()
 		return
 	}
-	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(apiURL, "http")+"/threads", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.Close()
-	var sentBytes int64
-	send := func(action string, payload map[string]any) map[string]any {
-		t.Helper()
-		payload["action"] = action
-		encoded, err := json.Marshal(payload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := ws.WriteMessage(websocket.TextMessage, encoded); err != nil {
-			t.Fatal(err)
-		}
-		sentBytes += int64(len(encoded))
-		ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-		for {
-			var response map[string]any
-			if err := ws.ReadJSON(&response); err != nil {
-				t.Fatal(err)
-			}
-			if response["action"] != action {
-				continue
-			}
-			if response["status"] != "success" {
-				t.Fatalf("%s failed: %v", action, response)
-			}
-			return response
-		}
-	}
-	send("connect", map[string]any{"apiKey": apiKey, "serviceName": "standalone-test"})
+	rpc := connectGRPCTestClient(t, apiURL, apiKey, "standalone-test")
+	defer rpc.Close()
+	_, watchErr := rpc.OpenWatch(t)
 	var ids []string
 	for i := 0; i < 5; i++ {
-		response := send("startThread", map[string]any{"label": "standalone smoke", "role": "owner"})
+		response := rpc.MustSend(t, "startThread", map[string]any{"label": "standalone smoke", "role": "owner"}, "success")
 		ids = append(ids, response["threadId"].(string))
 	}
 	// Admission commits usage to JetStream before acknowledging requests. SQL
 	// reporting follows asynchronously, so wait for the projection to include
-	// all bytes sent over this socket before taking the restart baseline.
-	var usageBefore int64
-	meteringCtx, cancelMetering := context.WithTimeout(ctx, 10*time.Second)
-	defer cancelMetering()
-	for {
-		if err := pool.QueryRow(meteringCtx, "SELECT COALESCE(sum(count),0) FROM threadify_registry_usage WHERE bucket_seconds>1 AND metric='threadify.input.bytes'").Scan(&usageBefore); err != nil {
-			t.Fatalf("read input bandwidth projection (last count %d, need at least %d): %v", usageBefore, sentBytes, err)
-		}
-		if usageBefore >= sentBytes {
-			break
-		}
-		select {
-		case <-meteringCtx.Done():
-			t.Fatalf("input bandwidth projection did not catch up: got %d bytes, need at least %d", usageBefore, sentBytes)
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-	cancelMetering()
-	t.Logf("input bandwidth projected: %d bytes (WebSocket sent %d)", usageBefore, sentBytes)
-	// Exercise HTTP reads after this check so their request bodies cannot mask
-	// missing WebSocket accounting.
+	// all input and output bytes sent over gRPC before taking the restart baseline.
+	usageBefore := waitUsageMetric(t, ctx, pool, "threadify.input.bytes", rpc.SentBytes())
+	outputBefore := waitUsageMetric(t, ctx, pool, "threadify.output.bytes", rpc.RecvBytes())
+	t.Logf("gRPC bandwidth projected: input=%d bytes (sent %d), output=%d bytes (recv %d)", usageBefore, rpc.SentBytes(), outputBefore, rpc.RecvBytes())
+	// Exercise HTTP reads after this check so their request/response bodies cannot
+	// mask missing gRPC accounting.
 	verifyReadsAreGraphQL(t, apiURL, apiKey)
 	// The real-handler run must exercise the periodic signed heartbeat and usage
 	// acknowledgement, not just the startup handshake. Fixture-only runs stay quick.
@@ -372,11 +319,13 @@ func runStandaloneWorkload(t *testing.T, shared bool, workload func(*testing.T, 
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	// Leave the authenticated websocket open: shutdown must close/join it itself.
+	// Leave the authenticated gRPC session and active Watch stream open: shutdown
+	// must close and drain them cleanly.
 	if stopJoiner != nil {
 		stopJoiner()
 	}
 	stop()
+	assertWatchClosedOnShutdown(t, watchErr)
 	stop = start(configPath, baseURL)
 	if shared {
 		stopJoiner = start(joinPath, joinURL)
@@ -395,12 +344,13 @@ func runStandaloneWorkload(t *testing.T, shared bool, workload func(*testing.T, 
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	var usageAfter int64
-	if err := pool.QueryRow(ctx, "SELECT COALESCE(sum(count),0) FROM threadify_registry_usage WHERE bucket_seconds>1 AND metric='threadify.input.bytes'").Scan(&usageAfter); err != nil {
-		t.Fatal(err)
-	}
+	usageAfter := readUsageMetric(t, ctx, pool, "threadify.input.bytes")
 	if usageAfter < usageBefore {
-		t.Fatal("restart reset bandwidth accounting")
+		t.Fatal("restart reset input bandwidth accounting")
+	}
+	outputAfter := readUsageMetric(t, ctx, pool, "threadify.output.bytes")
+	if outputAfter < outputBefore {
+		t.Fatal("restart reset output bandwidth accounting")
 	}
 	response, err := client.Get(baseURL + "/metrics")
 	if err != nil {
@@ -415,4 +365,99 @@ func runStandaloneWorkload(t *testing.T, shared bool, workload func(*testing.T, 
 		stopJoiner()
 	}
 	stop()
+}
+
+func startSharedProxy(t *testing.T, addresses ...string) string {
+	t.Helper()
+	rpcTransport := http.DefaultTransport.(*http.Transport).Clone()
+	rpcTransport.Protocols = new(http.Protocols)
+	rpcTransport.Protocols.SetUnencryptedHTTP2(true)
+	httpTargets := make([]*httputil.ReverseProxy, 0, len(addresses))
+	rpcTargets := make([]*httputil.ReverseProxy, 0, len(addresses))
+	for _, address := range addresses {
+		u, _ := url.Parse(address)
+		httpTargets = append(httpTargets, httputil.NewSingleHostReverseProxy(u))
+		rpcProxy := httputil.NewSingleHostReverseProxy(u)
+		rpcProxy.Transport = rpcTransport
+		rpcProxy.FlushInterval = -1
+		rpcTargets = append(rpcTargets, rpcProxy)
+	}
+	var requests, rpcConns atomic.Uint64
+	var mu sync.Mutex
+	connTargets := map[string]int{}
+	pickRPC := func(r *http.Request) *httputil.ReverseProxy {
+		mu.Lock()
+		defer mu.Unlock()
+		idx, ok := connTargets[r.RemoteAddr]
+		if !ok || strings.HasSuffix(r.URL.Path, "/Connect") {
+			idx = int(rpcConns.Add(1) % uint64(len(rpcTargets)))
+			connTargets[r.RemoteAddr] = idx
+		}
+		return rpcTargets[idx]
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/threadify.v1.ThreadifyService/") {
+			pickRPC(r).ServeHTTP(w, r)
+			return
+		}
+		httpTargets[requests.Add(1)%uint64(len(httpTargets))].ServeHTTP(w, r)
+	}))
+	server.Config.Protocols = new(http.Protocols)
+	server.Config.Protocols.SetHTTP1(true)
+	server.Config.Protocols.SetUnencryptedHTTP2(true)
+	server.Start()
+	t.Cleanup(func() {
+		server.Close()
+		rpcTransport.CloseIdleConnections()
+	})
+	return server.URL
+}
+
+func waitUsageMetric(t *testing.T, ctx context.Context, pool *pgxpool.Pool, metric string, minBytes int64) int64 {
+	t.Helper()
+	if minBytes <= 0 {
+		t.Fatalf("expected positive byte count for %s, got %d", metric, minBytes)
+	}
+	meteringCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var total int64
+	for {
+		err := pool.QueryRow(meteringCtx,
+			"SELECT COALESCE(sum(count),0) FROM threadify_registry_usage WHERE bucket_seconds>1 AND metric=$1",
+			metric).Scan(&total)
+		if err != nil {
+			t.Fatalf("read %s projection (last count %d, need at least %d): %v", metric, total, minBytes, err)
+		}
+		if total >= minBytes {
+			return total
+		}
+		select {
+		case <-meteringCtx.Done():
+			t.Fatalf("%s projection did not catch up: got %d bytes, need at least %d", metric, total, minBytes)
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+func readUsageMetric(t *testing.T, ctx context.Context, pool *pgxpool.Pool, metric string) int64 {
+	t.Helper()
+	var total int64
+	if err := pool.QueryRow(ctx,
+		"SELECT COALESCE(sum(count),0) FROM threadify_registry_usage WHERE bucket_seconds>1 AND metric=$1",
+		metric).Scan(&total); err != nil {
+		t.Fatalf("read %s: %v", metric, err)
+	}
+	return total
+}
+
+func assertWatchClosedOnShutdown(t *testing.T, watchErr <-chan error) {
+	t.Helper()
+	select {
+	case err := <-watchErr:
+		if err == nil {
+			t.Fatal("expected gRPC Watch stream error on Engine shutdown")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("active gRPC Watch stream did not close on Engine shutdown")
+	}
 }

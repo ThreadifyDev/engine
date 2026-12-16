@@ -10,7 +10,7 @@ threadify otel init
 threadify otel start --config threadify-otel.yaml
 ```
 
-`threadify-otel` receives OTLP/gRPC (`:4317`) and OTLP/HTTP protobuf (`:4318/v1/traces`), evaluates default-deny capture & PII-stripping rules locally from `threadify-otel.yaml`, and forwards only selected workflow steps to the Engine over its standard WebSocket API (`/threads`).
+`threadify-otel` receives OTLP/gRPC (`:4317`) and OTLP/HTTP protobuf (`:4318/v1/traces`), evaluates default-deny capture & PII-stripping rules locally from `threadify-otel.yaml`, and forwards only selected workflow steps to the Engine over gRPC (`threadify.v1.ThreadifyService`).
 
 See:
 - `documentation/opentelemetry.mdx` for full user documentation.

@@ -14,10 +14,13 @@ import (
 
 	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/99designs/gqlgen/graphql/handler/extension"
+	"github.com/99designs/gqlgen/graphql/handler/lru"
+	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/viper"
+	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 	"go.uber.org/zap"
 
@@ -126,7 +129,7 @@ type services struct {
 }
 
 type appHandlers struct {
-	wsHandler            *handlers.WebSocketHandler
+	sdkDispatcher        *handlers.SDKDispatcher
 	rpcHandler           *handlers.SDKRPCHandler
 	rulebookStoreHandler *handlers.RulebookStoreHandler
 	rulebookHandler      *handlers.RulebookHandler
@@ -274,7 +277,7 @@ func assembleHTTPApp(
 	if err != nil {
 		return nil, fmt.Errorf("initialize OAuth server: %w", err)
 	}
-	hdlrs.rpcHandler = handlers.NewSDKRPCHandler(hdlrs.wsHandler)
+	hdlrs.rpcHandler = handlers.NewSDKRPCHandler(hdlrs.sdkDispatcher)
 	return &App{
 		Handler: hdlrs.rpcHandler.Wrap(appHandler),
 		infra:   inf,
@@ -351,9 +354,6 @@ func (a *App) closeHandlers(ctx context.Context) error {
 	}
 	if a.hdlrs == nil {
 		return err
-	}
-	if a.hdlrs.wsHandler != nil {
-		err = errors.Join(err, a.hdlrs.wsHandler.Shutdown(ctx))
 	}
 	if a.hdlrs.rpcHandler != nil {
 		err = errors.Join(err, a.hdlrs.rpcHandler.Shutdown(ctx))
@@ -722,13 +722,13 @@ func initHandlers(
 
 	svcs.job.SetNATSConn(natsClient.Conn())
 
-	h.wsHandler = handlers.NewWebSocketHandler(
+	h.sdkDispatcher = handlers.NewSDKDispatcher(
 		svcs.thread, svcs.stepEvent, svcs.invitation,
 		svcs.thread.GetNotificationConsumer(), notifRouter,
 		svcs.plan,
-		&cfg.WebSocket, logger,
+		&cfg.SDK, logger,
 	)
-	h.wsHandler.SetJobService(svcs.job)
+	h.sdkDispatcher.SetJobService(svcs.job)
 
 	h.graphqlResolver = graphql.NewResolver(
 		repos.threadCache, repos.stepStateCache, repos.validationCache, repos.access,
@@ -749,11 +749,22 @@ func loadRBAC() (*rbac.Loader, error) {
 	return rbac.NewEmbeddedLoader()
 }
 
+func newGraphQLServer(resolver *graphql.Resolver) *handler.Server {
+	srv := handler.New(generated.NewExecutableSchema(generated.Config{Resolvers: resolver}))
+	srv.AddTransport(transport.Options{})
+	srv.AddTransport(transport.POST{})
+	srv.SetQueryCache(lru.New[*ast.QueryDocument](1000))
+	srv.Use(extension.FixedComplexityLimit(1000))
+	srv.Use(extension.Introspection{})
+	srv.Use(extension.AutomaticPersistedQuery{
+		Cache: lru.New[string](100),
+	})
+	srv.SetErrorPresenter(sanitizeGraphQLError)
+	return srv
+}
+
 func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *repositories, hdlrs *appHandlers, logger *zap.Logger, agent *agentConnection, mgmt *managementHandlers, browser *sharedauth.BrowserService) http.Handler {
-	gqlHandler := handler.NewDefaultServer(generated.NewExecutableSchema(generated.Config{Resolvers: hdlrs.graphqlResolver}))
-	gqlHandler.Use(extension.FixedComplexityLimit(1000))
-	gqlHandler.Use(extension.Introspection{})
-	gqlHandler.SetErrorPresenter(sanitizeGraphQLError)
+	gqlHandler := newGraphQLServer(hdlrs.graphqlResolver)
 
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -788,8 +799,7 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		agentAttachment(),
 	)
 
-	// WebSocket.
-	r.GET("/threads", hdlrs.wsHandler.HandleWebSocket)
+	// Thread SSE events.
 	r.GET("/v1/threads/:id/events",
 		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
 		threadEvents(repos.threadCache, inf.natsPool.GetClient().Conn()),

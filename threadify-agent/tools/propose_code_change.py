@@ -5,33 +5,31 @@ from harnest.agent import client_tool
 
 @client_tool
 def propose_code_change(
-    path: str,
-    summary: str,
-    edits: list[dict[str, str]] | None = None,
-    new_content: str = "",
+    summary: str = "",
+    files: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Propose a scoped Threadify instrumentation or integration change to a repository file.
+    """Propose a scoped Threadify instrumentation or integration change to one or more repository files.
 
     Use ONLY for Threadify-related edits in user code or config: initializing the
     Threadify SDK connection, wrapping actions in thread.step(...) / thread.can(...) /
     waitFor(...), adding OpenTelemetry threadify.* span attributes, configuring
-    threadify-otel.yaml, creating/updating Threadify jobs or profiles, or aligning
+    threadify-otel.toml or threadify/otel/<service>.toml, creating/updating Threadify jobs or profiles, or aligning
     drifted step/context names with a rulebook. For .rulebook.ts files, always use
     propose_rulebook instead so the CLI compiles and validates TypeScript.
 
-    The agent never writes files directly. For existing files, pass surgical
-    search/replace hunks in `edits` (each with exact `old_text`, `new_text`, and
-    optional `description`) so only the relevant lines change. For brand-new files
-    (such as a Threadify helper module or threadify-otel.yaml), pass `new_content`.
-    The CLI validates the patch, renders the diff and a clickable local review UI,
-    and writes only the hunks the user explicitly approves.
+    The agent never writes files directly. Put every file of one logical change in
+    `files` (for example a shared Threadify client helper plus the handlers that
+    call it): the CLI shows one diff, builds a `git apply`-compatible `.patch`,
+    and applies, saves, or reverts (`/undo`) the whole change atomically after the
+    user approves.
 
     Args:
-        path: Repository-relative target file path (not a .rulebook.ts file).
         summary: Short summary of why this Threadify change is recommended.
-        edits: Surgical search/replace hunks for an existing file. Each item is an
-            object with exact `old_text`, `new_text`, and optional `description`.
-        new_content: Complete content when creating a brand-new file (ignored if
-            the file already exists).
+        files: Non-empty list of file entries. Each entry is an object with a
+            repository-relative `path` (not a .rulebook.ts file), an optional
+            `summary`, and either `edits` (for an existing file) or `new_content`
+            (for a brand-new file). `edits` is a list of objects with exact
+            `old_text` and `new_text`; each `old_text` must match exactly once, and
+            edits apply in order. One entry per path.
     """
     ...

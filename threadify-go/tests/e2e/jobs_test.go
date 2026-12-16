@@ -18,10 +18,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
+	"github.com/threadify/engine/tests/internal/enginetest"
 	"threadify-go/shared/teams"
 )
 
@@ -107,29 +107,15 @@ func TestStandaloneJobs(t *testing.T) {
 			return count == want
 		}, 45*time.Second, 250*time.Millisecond, "SQL count expected %d, last %d", want, count)
 	}
-	connect := func(t *testing.T) *websocket.Conn {
+	connect := func(t *testing.T) *enginetest.GRPCClient {
 		t.Helper()
-		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(base, "http://", "ws://", 1)+"/threads", nil)
-		require.NoError(t, err)
-		t.Cleanup(func() { ws.Close() })
-		require.NoError(t, ws.WriteJSON(map[string]any{"action": "connect", "apiKey": key, "serviceName": "e2e-client"}))
-		ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-		var reply map[string]any
-		require.NoError(t, ws.ReadJSON(&reply))
-		require.Equal(t, "success", reply["status"], reply)
-		return ws
+		rpc := enginetest.DialGRPC(t, base)
+		rpc.Connect(t, key, "e2e-client")
+		return rpc
 	}
-	send := func(t *testing.T, ws *websocket.Conn, payload map[string]any) map[string]any {
+	send := func(t *testing.T, rpc *enginetest.GRPCClient, payload map[string]any) map[string]any {
 		t.Helper()
-		require.NoError(t, ws.WriteJSON(payload))
-		ws.SetReadDeadline(time.Now().Add(10 * time.Second))
-		for {
-			var reply map[string]any
-			require.NoError(t, ws.ReadJSON(&reply))
-			if reply["action"] == payload["action"] {
-				return reply
-			}
-		}
+		return rpc.Call(t, payload)
 	}
 	evidence := map[string]any{"company_id": company, "base_url": base, "checks": map[string]bool{}}
 	checks := evidence["checks"].(map[string]bool)
@@ -206,12 +192,12 @@ module.exports = rulebook(%q, [
 		}
 		require.NotNil(t, createdType)
 		require.Equal(t, "", createdType["description"])
-		ws := connect(t)
-		reply := send(t, ws, map[string]any{"action": "startThread", "rulebookName": rulebookName, "role": "worker", "refs": map[string]string{refName: ref}, "label": "Rulebook and profile verification"})
+		rpc := connect(t)
+		reply := send(t, rpc, map[string]any{"action": "startThread", "rulebookName": rulebookName, "role": "worker", "refs": map[string]string{refName: ref}, "label": "Rulebook and profile verification"})
 		require.Equal(t, "success", reply["status"], reply)
 		id := reply["threadId"].(string)
 		for _, step := range []string{"received", "completed"} {
-			reply = send(t, ws, map[string]any{"action": "recordThreadEvent", "threadId": id, "stepName": step, "status": "success", "type": "managed", "actor": "worker", "startedAt": time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano), "finishedAt": time.Now().UTC().Format(time.RFC3339Nano), "context": map[string]string{"source": "e2e"}})
+			reply = send(t, rpc, map[string]any{"action": "recordThreadEvent", "threadId": id, "stepName": step, "status": "success", "type": "managed", "startedAt": time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano), "finishedAt": time.Now().UTC().Format(time.RFC3339Nano), "context": map[string]string{"source": "e2e"}})
 			require.Equal(t, "success", reply["status"], reply)
 			// Rulebook validation completes asynchronously after the receipt.
 			poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND step_name=$2 AND status='success'", 1, id, step)
@@ -234,11 +220,11 @@ module.exports = rulebook(%q, [
 		require.Equal(t, "", listed["profileType"].(map[string]any)["description"])
 
 		// A second thread referencing the same entity updates the existing profile.
-		reply = send(t, ws, map[string]any{"action": "startThread", "role": "owner", "refs": map[string]string{refName: ref}, "label": "Repeated entity reference"})
+		reply = send(t, rpc, map[string]any{"action": "startThread", "role": "owner", "refs": map[string]string{refName: ref}, "label": "Repeated entity reference"})
 		require.Equal(t, "success", reply["status"], reply)
 		poll(t, "SELECT count(*) FROM thread_refs WHERE thread_id=$1 AND ref_key=$3 AND ref_value=$2", 1, reply["threadId"], ref, refName)
 		poll(t, "SELECT count(*) FROM entity_profile WHERE company_id=$1 AND entity_profile_type_id=$2 AND ref_key=$3", 1, company, profileType, ref)
-		reply = send(t, ws, map[string]any{"action": "threadEnd", "threadId": id, "status": "completed"})
+		reply = send(t, rpc, map[string]any{"action": "threadEnd", "threadId": id, "status": "completed"})
 		require.Equal(t, "success", reply["status"], reply)
 		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='completed'", 1, id)
 		evidence["rulebook_thread_id"] = id

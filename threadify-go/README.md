@@ -115,4 +115,4 @@ and multi-architecture publishing targets.
 
 ## OpenTelemetry traces
 
-OpenTelemetry ingestion is provided by the standalone `threadify-otel` binary (`threadify otel install`), which filters OTLP/gRPC and OTLP/HTTP traces locally and forwards selected job steps over WebSocket. See [OTLP Trace Ingestion](../docs/OTLP_INGESTION.md) for details.
+OpenTelemetry ingestion is provided by the standalone `threadify-otel` binary (`threadify otel install`), which filters OTLP/gRPC and OTLP/HTTP traces locally and forwards selected job steps over gRPC (`threadify.v1.ThreadifyService`). See [OTLP Trace Ingestion](../docs/OTLP_INGESTION.md) for details.

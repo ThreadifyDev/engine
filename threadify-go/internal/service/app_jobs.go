@@ -23,7 +23,7 @@ const (
 	appJobHeartbeatIntervalMs = 20000
 )
 
-// AppWorkerSender sends a server-initiated JSON frame over a worker's WebSocket session.
+// AppWorkerSender sends a server-initiated JSON frame over a worker's SDK session.
 type AppWorkerSender interface {
 	SendMessage(message interface{}) error
 }
@@ -71,7 +71,7 @@ func (w *appWorkerSession) freeSlots() int {
 	return w.Concurrency - used
 }
 
-// AppJobRegistry tracks in-memory WebSocket presence and concurrency slots for
+// AppJobRegistry tracks in-memory SDK session presence and concurrency slots for
 // app job workers connected to this engine replica.
 type AppJobRegistry struct {
 	mu       sync.Mutex
@@ -245,7 +245,7 @@ type appJobWakeMsg struct {
 }
 
 // SetNATSConn attaches a NATS connection for instant cross-replica wake-ups
-// when an app job is enqueued on a replica that does not hold the worker WebSocket.
+// when an app job is enqueued on a replica that does not hold the worker SDK session.
 func (s *JobService) SetNATSConn(nc *nats.Conn) {
 	if s == nil || nc == nil {
 		return
@@ -466,7 +466,7 @@ func (s *JobService) prepareAppJobRegistrations(
 }
 
 // RegisterAppJobsNoDrain persists registrations and records session presence
-// without kicking queued runs yet, allowing WebSocket handlers to flush the
+// without kicking queued runs yet, allowing SDK handlers to flush the
 // register_jobs acknowledgement before dispatching the first job_run frame.
 func (s *JobService) RegisterAppJobsNoDrain(
 	ctx context.Context,
@@ -765,7 +765,7 @@ func (s *JobService) deliverClaimedAppRun(ctx context.Context, sess *appWorkerSe
 	}
 }
 
-// --- Protocol handlers (called from WebSocketHandler) ---
+// --- Protocol handlers (called from SDKDispatcher) ---
 
 func (s *JobService) verifyWorkerRunAccess(ctx context.Context, companyID, teamID, runID, leaseToken string) (*domain.JobRun, error) {
 	as, ok := s.appStore()
@@ -954,7 +954,7 @@ func (s *JobService) HandleAppJobRelease(ctx context.Context, companyID, teamID,
 }
 
 // HandleAppWorkerDisconnect removes worker presence and immediately releases
-// any runs held by that WebSocket session so another instance can resume them.
+// any runs held by that SDK session so another instance can resume them.
 func (s *JobService) HandleAppWorkerDisconnect(ctx context.Context, sessionID string) {
 	if s == nil || sessionID == "" {
 		return

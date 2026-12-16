@@ -21,6 +21,7 @@ import (
 	"threadify-go/shared/registry"
 
 	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/metrics"
 	"github.com/threadify/engine/internal/sdkpb"
 )
 
@@ -37,7 +38,7 @@ type rpcDeadlineKey struct{}
 // A session is deliberately local to one Engine: callers must retain backend
 // affinity and explicitly establish a new session after a disconnect.
 type SDKRPCHandler struct {
-	ws            *WebSocketHandler
+	dispatcher    *SDKDispatcher
 	mux           *http.ServeMux
 	mu            sync.Mutex
 	sessions      map[string]*rpcSession
@@ -54,7 +55,7 @@ type SDKRPCHandler struct {
 
 type rpcSession struct {
 	handler   *SDKRPCHandler
-	ws        *WSSession
+	session   *SDKSession
 	id        string
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -66,10 +67,10 @@ type rpcSession struct {
 	touched   atomic.Int64
 }
 
-func NewSDKRPCHandler(ws *WebSocketHandler) *SDKRPCHandler {
+func NewSDKRPCHandler(dispatcher *SDKDispatcher) *SDKRPCHandler {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &SDKRPCHandler{
-		ws: ws, mux: http.NewServeMux(), sessions: make(map[string]*rpcSession),
+		dispatcher: dispatcher, mux: http.NewServeMux(), sessions: make(map[string]*rpcSession),
 		ctx: ctx, cancel: cancel, reaped: make(chan struct{}), idleTimeout: time.Minute,
 		verifyBrowser: sharedauth.VerifyBrowserCapability,
 		originAllowed: sharedauth.BrowserOriginAllowed,
@@ -77,8 +78,8 @@ func NewSDKRPCHandler(ws *WebSocketHandler) *SDKRPCHandler {
 			return registry.Default().CheckBatch(ctx, usage...)
 		},
 	}
-	if ws.websocketConfig != nil && ws.websocketConfig.ReadDeadlineSeconds > 0 {
-		h.idleTimeout = time.Duration(ws.websocketConfig.ReadDeadlineSeconds) * time.Second
+	if dispatcher.sdkConfig != nil && dispatcher.sdkConfig.ReadDeadlineSeconds > 0 {
+		h.idleTimeout = time.Duration(dispatcher.sdkConfig.ReadDeadlineSeconds) * time.Second
 	}
 	mountSDKRPC[sdkpb.ConnectRequest](h, "Connect", ActionConnect)
 	mountSDKRPC[sdkpb.EmptyRequest](h, "CloseConnection", ActionCloseConnection)
@@ -103,7 +104,7 @@ func NewSDKRPCHandler(ws *WebSocketHandler) *SDKRPCHandler {
 	mountSDKRPC[sdkpb.JobFailRequest](h, "JobFail", ActionJobFail)
 	mountSDKRPC[sdkpb.JobReleaseRequest](h, "JobRelease", ActionJobRelease)
 	h.mux.Handle(SDKRPCPath+"Watch", connect.NewServerStreamHandler(SDKRPCPath+"Watch", h.watch,
-		connect.WithReadMaxBytes(int(defaultWebSocketReadLimitBytes)), connect.WithSendMaxBytes(int(defaultWebSocketReadLimitBytes))))
+		connect.WithReadMaxBytes(int(defaultSDKMessageLimitBytes)), connect.WithSendMaxBytes(int(defaultSDKMessageLimitBytes))))
 	go h.reap()
 	return h
 }
@@ -124,7 +125,7 @@ func mountSDKRPC[T any](h *SDKRPCHandler, method, action string) {
 				return nil, err
 			}
 			return connect.NewResponse(response), nil
-		}, connect.WithReadMaxBytes(int(defaultWebSocketReadLimitBytes)), connect.WithSendMaxBytes(int(defaultWebSocketReadLimitBytes))))
+		}, connect.WithReadMaxBytes(int(defaultSDKMessageLimitBytes)), connect.WithSendMaxBytes(int(defaultSDKMessageLimitBytes))))
 }
 
 // Wrap runs before dashboard cookie/CSRF middleware. RPC authorization comes
@@ -310,7 +311,7 @@ func (h *SDKRPCHandler) dispatchSessionAction(
 	if action == ActionRegisterJobs && !session.watching.Load() {
 		return nil, nil, nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("open Watch before registering app jobs"))
 	}
-	slot, err := h.ws.beginSocketWait(session.ws.withTeamContext(ctx), action, msg, raw, session.waits, receivedAt)
+	slot, err := h.dispatcher.beginSocketWait(session.session.withTeamContext(ctx), action, msg, raw, session.waits, receivedAt)
 	if err != nil {
 		return nil, nil, nil, connect.NewError(connect.CodeResourceExhausted, err)
 	}
@@ -318,7 +319,7 @@ func (h *SDKRPCHandler) dispatchSessionAction(
 	if slot != nil {
 		requestCtx = slot.ctx
 	}
-	result := h.ws.handleMessageContext(action, msg, raw, session.ws, requestCtx)
+	result := h.dispatcher.handleMessageContext(action, msg, raw, session.session, requestCtx)
 	return result, slot, nil, nil
 }
 
@@ -330,8 +331,8 @@ func (h *SDKRPCHandler) finalizeSessionResponse(
 	correlation map[string]any,
 ) (*sdkpb.OperationResponse, error) {
 	response, err := h.response(ctx, correlatedResponse(result, correlation), "")
-	if action == ActionRegisterJobs && h.ws.jobService != nil && response != nil && response.Status == StatusSuccess {
-		h.ws.jobService.DrainAppJobsForSession(session.ws.sessionID)
+	if action == ActionRegisterJobs && h.dispatcher.jobService != nil && response != nil && response.Status == StatusSuccess {
+		h.dispatcher.jobService.DrainAppJobsForSession(session.session.sessionID)
 	}
 	if action == ActionCloseConnection {
 		h.closeSession(session)
@@ -351,8 +352,8 @@ func validateConnectAuth(msg map[string]any, origin string) error {
 func (h *SDKRPCHandler) reserveSession(origin string) (*rpcSession, error) {
 	sessionCtx, cancel := context.WithCancel(h.ctx)
 	session := &rpcSession{handler: h, id: uuid.NewString() + uuid.NewString(), ctx: sessionCtx, cancel: cancel,
-		pushes: make(chan *sdkpb.OperationResponse, rpcDeliveryBuffer), waits: newSocketWaits(h.ws)}
-	session.ws = &WSSession{conn: session, sessionID: uuid.NewString(), ctx: sessionCtx, browserOrigin: origin}
+		pushes: make(chan *sdkpb.OperationResponse, rpcDeliveryBuffer), waits: newSocketWaits(h.dispatcher)}
+	session.session = &SDKSession{conn: session, sessionID: uuid.NewString(), ctx: sessionCtx, browserOrigin: origin}
 	session.touched.Store(time.Now().UnixNano())
 	// Reserve capacity before authenticating to keep concurrent Connect bounded.
 	h.mu.Lock()
@@ -362,6 +363,7 @@ func (h *SDKRPCHandler) reserveSession(origin string) (*rpcSession, error) {
 		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("Engine RPC session capacity unavailable"))
 	}
 	h.sessions[session.id] = session
+	metrics.ActiveConnections.Inc()
 	return session, nil
 }
 
@@ -375,9 +377,9 @@ func (h *SDKRPCHandler) connect(ctx context.Context, headers http.Header, msg ma
 		return nil, err
 	}
 	session.opMu.Lock()
-	result := h.ws.handleMessageContext(ActionConnect, msg, raw, session.ws, ctx)
+	result := h.dispatcher.handleMessageContext(ActionConnect, msg, raw, session.session, ctx)
 	session.opMu.Unlock()
-	if !session.ws.isAuthenticated() {
+	if !session.session.isAuthenticated() {
 		h.closeSession(session)
 		return h.response(ctx, correlatedResponse(result, msg), "")
 	}
@@ -401,26 +403,26 @@ func (h *SDKRPCHandler) findSession(headers http.Header) (*rpcSession, error) {
 	if session == nil || session.ctx.Err() != nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("RPC session missing or expired; route all calls to the Engine instance that accepted Connect and explicitly reconnect"))
 	}
-	if headers.Get("Origin") != session.ws.browserOrigin {
+	if headers.Get("Origin") != session.session.browserOrigin {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("RPC session origin mismatch"))
 	}
 	return session, nil
 }
 
-func capabilityMatchesWSSession(capability *sharedauth.BrowserCapability, ws *WSSession) bool {
+func capabilityMatchesSDKSession(capability *sharedauth.BrowserCapability, sess *SDKSession) bool {
 	return capability != nil &&
-		capability.OwnerID == ws.ownerID &&
-		capability.CompanyID == ws.companyID &&
-		capability.TeamID == ws.teamID &&
-		capability.IsDefaultTeam == ws.isDefaultTeam
+		capability.OwnerID == sess.ownerID &&
+		capability.CompanyID == sess.companyID &&
+		capability.TeamID == sess.teamID &&
+		capability.IsDefaultTeam == sess.isDefaultTeam
 }
 
-func browserAllowsAction(capability *sharedauth.BrowserCapability, ws *WSSession, action string, msg map[string]any) bool {
+func browserAllowsAction(capability *sharedauth.BrowserCapability, sess *SDKSession, action string, msg map[string]any) bool {
 	threadID, _ := msg["threadId"].(string)
 	threadKey, _ := msg["threadKey"].(string)
-	ws.mu.Lock()
-	created := slices.Clone(ws.threadIDs)
-	ws.mu.Unlock()
+	sess.mu.Lock()
+	created := slices.Clone(sess.threadIDs)
+	sess.mu.Unlock()
 	if capability.Allows(action, threadID, threadKey, created) {
 		return true
 	}
@@ -430,33 +432,33 @@ func browserAllowsAction(capability *sharedauth.BrowserCapability, ws *WSSession
 
 // Called under opMu: renewal and per-operation grant checks cannot race.
 func (h *SDKRPCHandler) authorizeBrowser(ctx context.Context, session *rpcSession, headers http.Header, action string, msg map[string]any) error {
-	ws := session.ws
-	if ws.browserToken == "" {
+	sess := session.session
+	if sess.browserToken == "" {
 		if action == "renewBrowserToken" {
 			return connect.NewError(connect.CodePermissionDenied, errors.New("not a browser session"))
 		}
 		return nil
 	}
-	token := ws.browserToken
+	token := sess.browserToken
 	if action == "renewBrowserToken" {
 		token, _ = msg["browserToken"].(string)
 	}
 	capability, err := h.verifyBrowser(ctx, token, headers.Get("Origin"))
-	if err != nil || !capabilityMatchesWSSession(capability, ws) {
+	if err != nil || !capabilityMatchesSDKSession(capability, sess) {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("browser grant denied or expired"))
 	}
 	if action == "renewBrowserToken" {
-		ws.browserToken = token
+		sess.browserToken = token
 		return nil
 	}
-	if !browserAllowsAction(capability, ws, action, msg) {
+	if !browserAllowsAction(capability, sess, action, msg) {
 		return connect.NewError(connect.CodePermissionDenied, errors.New("browser operation outside grant scope"))
 	}
 	return nil
 }
 
 func (h *SDKRPCHandler) await(ctx context.Context, session *rpcSession, action string, raw []byte, response any) any {
-	waiter, ok := h.ws.threadService.(domain.AwaitService)
+	waiter, ok := h.dispatcher.threadService.(domain.AwaitService)
 	if !ok {
 		return response
 	}
@@ -464,7 +466,7 @@ func (h *SDKRPCHandler) await(ctx context.Context, session *rpcSession, action s
 	if !ok {
 		return response
 	}
-	result := waiter.AwaitWait(ctx, request, session.ws.ownerID, session.ws.companyID)
+	result := waiter.AwaitWait(ctx, request, session.session.ownerID, session.session.companyID)
 	if report != nil {
 		report.Validation = result
 		return report
@@ -498,7 +500,7 @@ func (h *SDKRPCHandler) response(ctx context.Context, value any, sessionID strin
 	if err != nil {
 		return nil, err
 	}
-	if proto.Size(response) > int(defaultWebSocketReadLimitBytes) {
+	if proto.Size(response) > int(defaultSDKMessageLimitBytes) {
 		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("RPC response exceeds message limit"))
 	}
 	if err := h.meter(ctx, registry.Usage{Metric: registry.OutputMessages, Count: 1},
@@ -525,9 +527,8 @@ func rpcContextError(err error) error {
 	return connect.NewError(connect.CodeCanceled, context.Canceled)
 }
 
-// WriteMeteredJSON prevents WSSession's compatibility writer from charging JSON
-// output a second time. NotificationRouter also uses WriteJSON directly.
-func (s *rpcSession) WriteMeteredJSON(value any) error { return s.WriteJSON(value) }
+// WriteJSON encodes, meters, and queues a server-pushed message for the session's
+// Watch stream. Used by both SDKSession.SendMessage and NotificationRouter.
 func (s *rpcSession) WriteJSON(value any) error {
 	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
 	defer cancel()
@@ -555,7 +556,7 @@ func (h *SDKRPCHandler) attachWatchSession(ctx context.Context, req *connect.Req
 		return nil, err
 	}
 	session.opMu.Lock()
-	browser := session.ws.browserToken != ""
+	browser := session.session.browserToken != ""
 	session.opMu.Unlock()
 	if browser {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("browser grants do not permit global deliveries"))
@@ -650,22 +651,23 @@ func (h *SDKRPCHandler) closeSession(session *rpcSession) {
 		h.mu.Lock()
 		delete(h.sessions, session.id)
 		h.mu.Unlock()
+		metrics.ActiveConnections.Dec()
 		session.opMu.Lock()
 		defer session.opMu.Unlock()
 		session.waits.cancelAll()
-		if h.ws.jobService != nil {
+		if h.dispatcher.jobService != nil {
 			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			h.ws.jobService.HandleAppWorkerDisconnect(cleanupCtx, session.ws.sessionID)
+			h.dispatcher.jobService.HandleAppWorkerDisconnect(cleanupCtx, session.session.sessionID)
 			cleanupCancel()
 		}
-		if session.ws.ownerID != "" {
-			if session.ws.browserToken == "" {
-				h.ws.sessions.CompareAndDelete(session.ws.ownerID, session.ws)
+		if session.session.ownerID != "" {
+			if session.session.browserToken == "" {
+				h.dispatcher.sessions.CompareAndDelete(session.session.ownerID, session.session)
 			}
-			h.ws.threadService.HandleClose(session.ws.ownerID)
-			h.ws.unsubscribeFromNotifications(session.ws)
-			if h.ws.notificationRouter != nil {
-				_ = h.ws.notificationRouter.HandleDisconnect(session.ws.sessionID)
+			h.dispatcher.threadService.HandleClose(session.session.ownerID)
+			h.dispatcher.unsubscribeFromNotifications(session.session)
+			if h.dispatcher.notificationRouter != nil {
+				_ = h.dispatcher.notificationRouter.HandleDisconnect(session.session.sessionID)
 			}
 		}
 	})

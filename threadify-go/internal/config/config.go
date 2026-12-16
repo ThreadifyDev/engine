@@ -28,7 +28,7 @@ type Config struct {
 	Archiver            ArchiverConfig           `yaml:"archiver" mapstructure:"archiver"`
 	NATS                NATSConfig               `yaml:"nats" mapstructure:"nats"`
 	Security            SecurityConfig           `yaml:"security" mapstructure:"security"`
-	WebSocket           WebSocketConfig          `yaml:"websocket" mapstructure:"websocket"`
+	SDK                 SDKConfig                `yaml:"sdk" mapstructure:"sdk"`
 	Performance         PerformanceConfig        `yaml:"performance" mapstructure:"performance"`
 	JWKS                JWKSSettings             `yaml:"jwks" mapstructure:"jwks"`
 	Rules               RulesConfig              `yaml:"rules" mapstructure:"rules"`
@@ -224,14 +224,11 @@ type SecurityConfig struct {
 	SigningMasterKey string `yaml:"signing_master_key" mapstructure:"signing_master_key"`
 }
 
-// WebSocketConfig holds WebSocket configuration
-type WebSocketConfig struct {
-	HandshakeTimeoutSeconds int `yaml:"handshake_timeout_seconds" mapstructure:"handshake_timeout_seconds"`
-	ReadBufferSize          int `yaml:"read_buffer_size" mapstructure:"read_buffer_size"`
-	WriteBufferSize         int `yaml:"write_buffer_size" mapstructure:"write_buffer_size"`
-	MaxInFlightMax          int `yaml:"max_in_flight_max" mapstructure:"max_in_flight_max"`
-	MaxInFlightDefault      int `yaml:"max_in_flight_default" mapstructure:"max_in_flight_default"`
-	ReadDeadlineSeconds     int `yaml:"read_deadline_seconds" mapstructure:"read_deadline_seconds"`
+// SDKConfig holds gRPC SDK session configuration
+type SDKConfig struct {
+	MaxInFlightMax      int `yaml:"max_in_flight_max" mapstructure:"max_in_flight_max"`
+	MaxInFlightDefault  int `yaml:"max_in_flight_default" mapstructure:"max_in_flight_default"`
+	ReadDeadlineSeconds int `yaml:"read_deadline_seconds" mapstructure:"read_deadline_seconds"`
 }
 
 // PerformanceConfig holds performance monitoring configuration

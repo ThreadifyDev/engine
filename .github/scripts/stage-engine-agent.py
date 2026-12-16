@@ -30,6 +30,7 @@ REQUIRED_AGENT_FILES = {INSTRUCTION_FILE, "harnest-manifest.json", "launch.py", 
 PYTHON_BINDINGS = {
     "source/agent.py", "source/lib/ai_gateway.py", "source/lib/native.py", "source/lifecycle/authentication.py",
     "source/lifecycle/credentials.py", "source/lifecycle/storage.py", "source/lifecycle/skills.py",
+    "source/lifecycle/surface_policy.py", "source/tools/propose_code_change.py",
     "source/tools/get_page_context.py",
     "source/tools/get_engine_settings.py", "source/tools/ask_question.py", "source/tools/open_rulebook_draft.py",
     "source/tools/get_chat_drafts.py", "source/tools/navigate_ui.py", "source/tools/preview_draft.py",

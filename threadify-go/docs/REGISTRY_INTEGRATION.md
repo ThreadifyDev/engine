@@ -58,7 +58,7 @@ The full handshake and heartbeat snapshots supply:
 | --- | --- |
 | `input_bandwidth_bytes` | Admitted input body/frame bytes per UTC calendar month |
 | `output_bandwidth_bytes` | Admitted output body/frame bytes per UTC calendar month |
-| `input_requests_per_second` | HTTP requests and incoming WebSocket messages per second |
+| `input_requests_per_second` | Incoming HTTP and gRPC requests per second |
 | `entity_profile_limit` | Current stored entity-profile count |
 
 Bandwidth measures bytes per month; rate limits count incoming requests/messages per second.

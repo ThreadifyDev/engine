@@ -20,7 +20,7 @@ server:
 Use HTTPS in production, for example `THREADIFY_BROWSER_ORIGIN=https://threadify.example.com`.
 Behind a TLS-terminating reverse proxy this setting is required; forwarded
 host/protocol headers are not trusted. Forward the entire hostname root to the
-Engine, including WebSocket upgrades. Static UI files are public; API access
+Engine with HTTP/2 enabled for native gRPC and gRPC-Web (`threadify.v1.ThreadifyService`). Static UI files are public; API access
 still requires a session or API key.
 
 For dashboard development, Vite proxies requests to the Engine; configure

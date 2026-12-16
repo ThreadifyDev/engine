@@ -62,13 +62,15 @@ def test_rulebook_reads_reject_path_injection_and_invalid_versions(tools):
 
 
 def test_json_schema_results_survive_harnest_media_inspection(tools, caller):
-    import json
     from harnest.transient_media import transient_media_placeholders
 
-    payload = {"data": {"rulebooks": [{"schema": {"type": ["object", "null"]}}]}}
+    payload = {"data": {"rulebooks": [
+        {"schema": {"type": ["object", "null"]}},
+        {"schema": {"properties": {"type": {"type": "string"}}}},
+    ]}}
     caller.respond = lambda req: (200, payload)
     result = asyncio.run(tools["list_rulebooks"]())
-    assert json.loads(result["data_json"]) == payload
+    assert result == payload
     assert not transient_media_placeholders(result)
     ordinary = {"data": {"type": "workflow", "items": []}}
     caller.respond = lambda req: (200, ordinary)

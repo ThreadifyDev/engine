@@ -15,8 +15,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Exercise the same SDK actions against real Engine, NATS and PostgreSQL for
-// each transport. Supply disposable services as for the standalone smoke test.
+// Exercise the same SDK actions against real Engine, NATS and PostgreSQL over
+// native gRPC. Supply disposable services as for the standalone smoke test.
 func TestStandaloneSDKFeatureParity(t *testing.T) {
 	runStandaloneWorkload(t, false, func(t *testing.T, base, key string, pool *pgxpool.Pool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -65,27 +65,25 @@ func TestStandaloneSDKFeatureParity(t *testing.T) {
 			{"python", python, filepath.Join(root, "threadify-sdk-python"), []string{filepath.Join(root, "threadify-sdk-python/tests/live/feature_parity.py")}},
 		}
 		for _, client := range clients {
-			for _, transport := range []string{"websocket", "grpc"} {
-				t.Run(client.name+"/"+transport, func(t *testing.T) {
-					ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
-					defer cancel()
-					cmd := exec.CommandContext(ctx, client.program, client.args...)
-					cmd.Dir = client.dir
-					cmd.Env = append(os.Environ(), "THREADIFY_ENGINE_URL="+base, "THREADIFY_TEST_ROOT="+root,
-						"THREADIFY_TEST_TRANSPORT="+transport, "THREADIFY_TEST_API_KEY="+key,
-						"PYTHONPATH="+filepath.Join(root, "threadify-sdk-python"),
-						"THREADIFY_TEST_PEER_KEY="+peerKey, "THREADIFY_TEST_CROSS_KEY="+crossKey)
-					output, err := cmd.CombinedOutput()
-					clean := string(output)
-					for _, secret := range []string{key, peerKey, crossKey} {
-						clean = strings.ReplaceAll(clean, secret, "[redacted]")
-					}
-					if err != nil {
-						t.Fatalf("feature parity: %v\n%s", err, clean)
-					}
-					t.Log(clean)
-				})
-			}
+			t.Run(client.name+"/grpc", func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, client.program, client.args...)
+				cmd.Dir = client.dir
+				cmd.Env = append(os.Environ(), "THREADIFY_ENGINE_URL="+base, "THREADIFY_TEST_ROOT="+root,
+					"THREADIFY_TEST_API_KEY="+key,
+					"PYTHONPATH="+filepath.Join(root, "threadify-sdk-python"),
+					"THREADIFY_TEST_PEER_KEY="+peerKey, "THREADIFY_TEST_CROSS_KEY="+crossKey)
+				output, err := cmd.CombinedOutput()
+				clean := string(output)
+				for _, secret := range []string{key, peerKey, crossKey} {
+					clean = strings.ReplaceAll(clean, secret, "[redacted]")
+				}
+				if err != nil {
+					t.Fatalf("feature parity: %v\n%s", err, clean)
+				}
+				t.Log(clean)
+			})
 		}
 	})
 }

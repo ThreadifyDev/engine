@@ -4,7 +4,7 @@ A Vite/React single-page app embedded in the Threadify Engine. Open the Engine's
 URL (default `http://localhost:8081`) to sign in. Production needs no Node server.
 The [public website](https://threadify.dev) and Registry signup are maintained separately.
 The dashboard calls the Engine at its serving origin for authentication, REST,
-GraphQL and WebSocket requests. Its optional agent UI calls Harnest through the
+GraphQL and HTTP/gRPC-Web requests. Its optional agent UI calls Harnest through the
 Engine's `/api/harnest` route.
 
 ## Develop
@@ -18,7 +18,7 @@ npm ci
 THREADIFY_DEV_ENGINE_URL=http://127.0.0.1:8083 npm run dev -- --host 127.0.0.1
 ```
 
-Open `http://127.0.0.1:3000`. Vite proxies API, authentication and WebSocket
+Open `http://127.0.0.1:3000`. Vite proxies API, authentication and HTTP/gRPC-Web
 requests to the Engine. Set `registry.browser_origin` to that exact development
 origin. Keep browser and Engine hostnames consistent.
 

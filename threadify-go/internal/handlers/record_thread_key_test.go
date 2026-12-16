@@ -4,20 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
-	"time"
 
+	"connectrpc.com/connect"
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/dto"
+	"github.com/threadify/engine/internal/sdkpb"
 )
 
-func recordByKey(t *testing.T, d *MockedEngineHandlers, msg map[string]interface{}) (*dto.RecordEventResponse, *WSSession) {
+func recordByKey(t *testing.T, d *MockedEngineHandlers, msg map[string]interface{}) (*dto.RecordEventResponse, *SDKSession) {
 	t.Helper()
-	h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
-	session := &WSSession{conn: &MockWSConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
+	h := NewSDKDispatcher(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.SDKConfig{}, d.Logger)
+	session := &SDKSession{conn: &MockSDKConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
 	raw, err := json.Marshal(msg)
 	assert.NoError(t, err)
 	resp, ok := h.handleMessage(ActionRecordThreadEvent, msg, raw, session).(*dto.RecordEventResponse)
@@ -110,17 +111,26 @@ func (s *deferredWaitService) HandleStartThread(_ context.Context, req *domain.S
 }
 
 func TestSynchronousReportByThreadKeyWaitsOnResolvedThread(t *testing.T) {
-	_, svc, conn := deferredFixture(t)
-	require.NoError(t, conn.WriteJSON(map[string]any{"action": "recordThreadEvent", "threadKey": "order-1", "stepName": "charge", "waitFor": true, "requestId": "report"}))
-	select {
-	case req := <-svc.entered:
-		require.Equal(t, "thread-from-order-1", req.ThreadID, "validation must wait on the thread the key resolved to")
-		require.Equal(t, "event-charge", req.StepID)
-	case <-time.After(time.Second):
-		t.Fatal("server never registered pending wait")
-	}
+	_, svc, server, session := deferredFixture(t)
+	reportDone := make(chan waitCallResult, 1)
+	go func() {
+		resp, err := rpcClient[sdkpb.RecordThreadEventRequest](server, "RecordThreadEvent", connect.WithGRPC()).CallUnary(
+			context.Background(), rpcRequest(&sdkpb.RecordThreadEventRequest{
+				ThreadKey: "order-1", StepName: "charge", WaitFor: true, RequestId: "report",
+			}, session))
+		if err != nil {
+			reportDone <- waitCallResult{err: err}
+			return
+		}
+		reportDone <- waitCallResult{data: resp.Msg.Data.AsMap()}
+	}()
+
+	req := awaitEntered(t, svc)
+	require.Equal(t, "thread-from-order-1", req.ThreadID, "validation must wait on the thread the key resolved to")
+	require.Equal(t, "event-charge", req.StepID)
+
 	close(svc.release)
-	response := readWaitResponse(t, conn)
+	response := readWaitCallResult(t, reportDone)
 	require.Equal(t, "report", response["requestId"])
 	require.Equal(t, "thread-from-order-1", response["threadId"])
 	require.Equal(t, "order-1", response["threadKey"])

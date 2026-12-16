@@ -14,7 +14,7 @@ import (
 var assets embed.FS
 
 // Wrap keeps public application assets outside API authentication and metering.
-// Data, authentication, and WebSocket requests always pass through unchanged.
+// Data, authentication, and RPC requests always pass through unchanged.
 func Wrap(api http.Handler) http.Handler {
 	root, _ := fs.Sub(assets, "dist")
 	return serve(root, api)
