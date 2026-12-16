@@ -15,6 +15,7 @@ on:
       - 'install.sh'
       - 'web/**'
       - 'threadify-agent/**'
+      - 'examples/order-fulfillment-jobs/**'
       - '.nvmrc'
   # Main/tag pushes are validated by Engine release through this same workflow.
   workflow_call:
@@ -101,7 +102,7 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         if: env.CAN_LINT == 'true'
         with:
-          version: latest
+          version: v2.13.2
           install-only: true
           skip-cache: true
       - name: Run pre-push complexity and dependency checks
@@ -109,7 +110,12 @@ jobs:
         run: |
           golangci-lint config verify --config threadify-go/shared/.golangci.yml
           golangci-lint config verify --config threadify-go/.golangci.yml
+          golangci-lint config verify --config threadify-go/tests/.golangci.yml
+          golangci-lint config verify --config threadify-agent/native/.golangci.yml
+          golangci-lint config verify --config examples/order-fulfillment-jobs/.golangci.yml
           scripts/lint-engine.sh threadify-go
+          go test -C threadify-go/tests ./internal/... -count=1
+          go test -C examples/order-fulfillment-jobs ./... -count=1
       - name: Find a matching successful Engine workflow on main
         id: previous
         continue-on-error: true
@@ -212,12 +218,18 @@ jobs:
           compiler_version=$(python -c "from pathlib import Path; print(next(Path('threadify-agent/runtime/vendor').glob('*.whl')).name.split('-')[1])")
           (cd .agent-compiler && go build -tags harnest_release -ldflags="-X main.version=$compiler_version" -o "$RUNNER_TEMP/agent-tools/$executable" ./cmd/harnest)
           echo "$RUNNER_TEMP/agent-tools" >> "$GITHUB_PATH"
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.13.2
+          install-only: true
+          skip-cache: true
       - name: Test agent with the pinned runtime
         run: |
           harnest env sync threadify-agent --profile development --frozen
           python_bin=threadify-agent/.harnest/environments/eval/bin/python
           if [[ "$RUNNER_OS" == Windows ]]; then python_bin=threadify-agent/.harnest/environments/eval/Scripts/python.exe; fi
           "$python_bin" threadify-agent/runtime/build.py --tools-only
+          (cd threadify-agent/native && golangci-lint run ./...)
           go test -C threadify-agent/native ./... -count=1
           harnest test threadify-agent --smoke
       - name: Build portable runtime and compiled agent

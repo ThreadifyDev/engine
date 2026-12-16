@@ -92,7 +92,7 @@ run_checks() {
   case $SDK in
     js) npm ci && npm test && npm run test:package ;;
     python) ruff check . && python3 -m pytest -q ;;
-    go) go vet ./... && go test -race ./... && (cd otel && go test -race ./...) ;;
+    go) go vet ./... && golangci-lint config verify && golangci-lint run ./... && go test -race ./... && (cd examples && go vet ./... && golangci-lint config verify && golangci-lint run ./... && go test -race ./... && go build ./...) ;;
   esac
 }
 

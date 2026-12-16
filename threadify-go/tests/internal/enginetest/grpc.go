@@ -175,9 +175,6 @@ func (c *GRPCClient) Call(t testing.TB, payload map[string]any) map[string]any {
 // CallRaw encodes payload["action"] to the matching typed protobuf message, invokes the unary RPC,
 // captures sessionId on Connect, and returns the decoded response map.
 func (c *GRPCClient) CallRaw(ctx context.Context, payload map[string]any) (map[string]any, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	action, _ := payload["action"].(string)
 	requestID, _ := payload["requestId"].(string)
 	method, reqMsg, err := encodeGRPCRequest(payload)
@@ -185,13 +182,8 @@ func (c *GRPCClient) CallRaw(ctx context.Context, payload map[string]any) (map[s
 		return nil, err
 	}
 
-	callCtx, cancel := withDefaultTimeout(ctx, grpcDefaultTimeout)
+	callCtx, cancel := c.prepareCallContext(ctx, method)
 	defer cancel()
-	if method != "Connect" {
-		if sid := c.SessionID(); sid != "" {
-			callCtx = metadata.AppendToOutgoingContext(callCtx, grpcSessionHeader, sid)
-		}
-	}
 
 	resp := &sdkpb.OperationResponse{}
 	if err := c.channel.Invoke(callCtx, c.methodPath(method), reqMsg, resp); err != nil {
@@ -199,35 +191,47 @@ func (c *GRPCClient) CallRaw(ctx context.Context, payload map[string]any) (map[s
 	}
 
 	result := decodeGRPCResponse(resp, action, requestID)
-	if method == "Connect" && result["status"] == "success" {
+	c.updateSessionState(method, result)
+	return result, nil
+}
+
+func (c *GRPCClient) prepareCallContext(ctx context.Context, method string) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	callCtx, cancel := withDefaultTimeout(ctx, grpcDefaultTimeout)
+	if method != "Connect" {
+		if sid := c.SessionID(); sid != "" {
+			callCtx = metadata.AppendToOutgoingContext(callCtx, grpcSessionHeader, sid)
+		}
+	}
+	return callCtx, cancel
+}
+
+func (c *GRPCClient) updateSessionState(method string, result map[string]any) {
+	if result["status"] != "success" {
+		return
+	}
+	switch method {
+	case "Connect":
 		if sid, _ := result["sessionId"].(string); sid != "" {
 			c.mu.Lock()
 			c.sessionID = sid
 			c.sessionClosed = false
 			c.mu.Unlock()
 		}
-	}
-	if method == "CloseConnection" && result["status"] == "success" {
+	case "CloseConnection":
 		c.mu.Lock()
 		c.sessionClosed = true
 		c.mu.Unlock()
 	}
-	return result, nil
 }
 
 // InvokeRaw invokes an arbitrary method name under threadify.v1.ThreadifyService using the
 // current session metadata (if connected). Useful for negative protocol tests.
 func (c *GRPCClient) InvokeRaw(ctx context.Context, method string, req proto.Message, opts ...grpc.CallOption) (*sdkpb.OperationResponse, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	callCtx, cancel := withDefaultTimeout(ctx, grpcDefaultTimeout)
+	callCtx, cancel := c.prepareCallContext(ctx, method)
 	defer cancel()
-	if method != "Connect" {
-		if sid := c.SessionID(); sid != "" {
-			callCtx = metadata.AppendToOutgoingContext(callCtx, grpcSessionHeader, sid)
-		}
-	}
 	resp := &sdkpb.OperationResponse{}
 	if err := c.channel.Invoke(callCtx, c.methodPath(method), req, resp, opts...); err != nil {
 		return nil, err
@@ -256,16 +260,8 @@ func (rawProtoCodec) Unmarshal(data []byte, v any) error {
 
 // InvokeRawBytes sends raw protobuf wire bytes to method. Useful for malformed-payload tests.
 func (c *GRPCClient) InvokeRawBytes(ctx context.Context, method string, raw []byte) (*sdkpb.OperationResponse, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	callCtx, cancel := withDefaultTimeout(ctx, grpcDefaultTimeout)
+	callCtx, cancel := c.prepareCallContext(ctx, method)
 	defer cancel()
-	if method != "Connect" {
-		if sid := c.SessionID(); sid != "" {
-			callCtx = metadata.AppendToOutgoingContext(callCtx, grpcSessionHeader, sid)
-		}
-	}
 	resp := &sdkpb.OperationResponse{}
 	//nolint:staticcheck // ForceCodec is the simplest test helper for sending invalid wire bytes.
 	if err := c.channel.Invoke(callCtx, c.methodPath(method), raw, resp, grpc.ForceCodec(rawProtoCodec{})); err != nil {
@@ -285,72 +281,89 @@ func (c *GRPCClient) OpenWatch(t testing.TB) {
 
 // OpenWatchContext opens the Watch server stream and waits for the initial ready frame.
 func (c *GRPCClient) OpenWatchContext(ctx context.Context) error {
+	sessionID, err := c.claimWatchSession()
+	if err != nil {
+		return err
+	}
+
+	stream, err := c.openWatchStream(sessionID)
+	if err != nil {
+		c.resetWatchStarted()
+		return err
+	}
+
+	if err := c.awaitWatchReady(ctx, stream); err != nil {
+		return err
+	}
+
+	go c.watchLoop(stream)
+	return nil
+}
+
+func (c *GRPCClient) claimWatchSession() (string, error) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.watchStarted {
-		c.mu.Unlock()
-		return errors.New("Watch already open on this GRPCClient")
+		return "", errors.New("Watch already open on this GRPCClient")
 	}
-	sessionID := c.sessionID
+	if c.sessionID == "" {
+		return "", errors.New("cannot open Watch before Connect")
+	}
 	c.watchStarted = true
+	return c.sessionID, nil
+}
+
+func (c *GRPCClient) resetWatchStarted() {
+	c.mu.Lock()
+	c.watchStarted = false
 	c.mu.Unlock()
+}
 
-	if sessionID == "" {
-		c.mu.Lock()
-		c.watchStarted = false
-		c.mu.Unlock()
-		return errors.New("cannot open Watch before Connect")
-	}
-
+func (c *GRPCClient) openWatchStream(sessionID string) (grpc.ClientStream, error) {
 	streamCtx := metadata.AppendToOutgoingContext(c.ctx, grpcSessionHeader, sessionID)
 	stream, err := c.channel.NewStream(streamCtx, &grpc.StreamDesc{ServerStreams: true}, c.methodPath("Watch"))
 	if err != nil {
-		c.mu.Lock()
-		c.watchStarted = false
-		c.mu.Unlock()
-		return fmt.Errorf("open Watch stream: %w", err)
+		return nil, fmt.Errorf("open Watch stream: %w", err)
 	}
 	if err := stream.SendMsg(&sdkpb.EmptyRequest{}); err != nil {
-		c.mu.Lock()
-		c.watchStarted = false
-		c.mu.Unlock()
-		return fmt.Errorf("send Watch request: %w", err)
+		return nil, fmt.Errorf("send Watch request: %w", err)
 	}
 	if err := stream.CloseSend(); err != nil {
-		c.mu.Lock()
-		c.watchStarted = false
-		c.mu.Unlock()
-		return fmt.Errorf("close Watch send side: %w", err)
+		return nil, fmt.Errorf("close Watch send side: %w", err)
 	}
+	return stream, nil
+}
 
+func (c *GRPCClient) awaitWatchReady(ctx context.Context, stream grpc.ClientStream) error {
 	ready := make(chan error, 1)
 	go func() {
-		resp := &sdkpb.OperationResponse{}
-		err := stream.RecvMsg(resp)
-		if err == nil {
-			msg := decodeGRPCResponse(resp, "", "")
-			if msg["action"] != "ready" || msg["status"] != "success" {
-				err = fmt.Errorf("unexpected Watch handshake message: %v", msg)
-			}
-		}
-		ready <- err
+		ready <- recvWatchReady(stream)
 	}()
 
 	select {
 	case err := <-ready:
 		if err != nil {
-			c.mu.Lock()
-			c.watchStarted = false
-			c.mu.Unlock()
+			c.resetWatchStarted()
 			return fmt.Errorf("Watch ready handshake: %w", err)
 		}
+		return nil
 	case <-ctx.Done():
 		c.cancel()
 		return fmt.Errorf("Watch ready timeout: %w", ctx.Err())
 	case <-c.ctx.Done():
 		return errors.New("gRPC client closed while opening Watch")
 	}
+}
 
-	go c.watchLoop(stream)
+func recvWatchReady(stream grpc.ClientStream) error {
+	resp := &sdkpb.OperationResponse{}
+	if err := stream.RecvMsg(resp); err != nil {
+		return err
+	}
+	msg := decodeGRPCResponse(resp, "", "")
+	if msg["action"] != "ready" || msg["status"] != "success" {
+		return fmt.Errorf("unexpected Watch handshake message: %v", msg)
+	}
 	return nil
 }
 
@@ -468,6 +481,28 @@ func withDefaultTimeout(ctx context.Context, timeout time.Duration) (context.Con
 	return context.WithTimeout(ctx, timeout)
 }
 
+var ackNotificationFieldAliases = map[string]string{
+	"ackToken":       "ack_token",
+	"notificationId": "notification_id",
+	"threadId":       "thread_id",
+}
+
+func grpcRequestFields(method string, payload map[string]any) map[string]any {
+	fields := make(map[string]any, len(payload))
+	for k, v := range payload {
+		if k == "action" {
+			continue
+		}
+		if method == "AcknowledgeNotification" {
+			if mapped, ok := ackNotificationFieldAliases[k]; ok {
+				k = mapped
+			}
+		}
+		fields[k] = v
+	}
+	return fields
+}
+
 func encodeGRPCRequest(payload map[string]any) (string, *dynamicpb.Message, error) {
 	action, _ := payload["action"].(string)
 	method := grpcActionMethods[action]
@@ -484,24 +519,7 @@ func encodeGRPCRequest(payload map[string]any) (string, *dynamicpb.Message, erro
 	}
 
 	req := dynamicpb.NewMessage(desc.Input())
-	fields := make(map[string]any, len(payload))
-	for k, v := range payload {
-		if k == "action" {
-			continue
-		}
-		if method == "AcknowledgeNotification" {
-			switch k {
-			case "ackToken":
-				k = "ack_token"
-			case "notificationId":
-				k = "notification_id"
-			case "threadId":
-				k = "thread_id"
-			}
-		}
-		fields[k] = v
-	}
-	raw, err := json.Marshal(fields)
+	raw, err := json.Marshal(grpcRequestFields(method, payload))
 	if err != nil {
 		return "", nil, fmt.Errorf("marshal %s JSON: %w", method, err)
 	}

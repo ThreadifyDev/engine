@@ -234,7 +234,7 @@ func (f *FakeSupabase) handleVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	if req.Token == "000000" || req.Token == "not-a-real-token" || req.TokenHash == "not-a-real-token" || req.TokenHash == "aaaaaaaabbbbbbbbccccccccdddddddd" {
+	if isInvalidVerifyToken(req.Token, req.TokenHash) {
 		http.Error(w, `{"error_code":"bad_token","message":"Token is invalid or has expired"}`, http.StatusUnprocessableEntity)
 		return
 	}
@@ -242,31 +242,8 @@ func (f *FakeSupabase) handleVerify(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	var user fakeUser
-	if req.TokenHash != "" {
-		email, ok := f.resetTokens[req.TokenHash]
-		if !ok {
-			http.Error(w, `{"error_code":"bad_token"}`, http.StatusUnprocessableEntity)
-			return
-		}
-		user = f.users[email]
-		delete(f.resetTokens, req.TokenHash)
-	} else if req.Email != "" {
-		u, ok := f.users[strings.ToLower(strings.TrimSpace(req.Email))]
-		if ok {
-			user = u
-		} else {
-			http.Error(w, `{"error_code":"bad_token"}`, http.StatusUnprocessableEntity)
-			return
-		}
-	} else {
-		for _, u := range f.users {
-			user = u
-			break
-		}
-	}
-
-	if user.ID == "" {
+	user, ok := f.resolveVerifyUserLocked(req.TokenHash, req.Email)
+	if !ok {
 		http.Error(w, `{"error_code":"bad_token"}`, http.StatusUnprocessableEntity)
 		return
 	}
@@ -285,6 +262,38 @@ func (f *FakeSupabase) handleVerify(w http.ResponseWriter, r *http.Request) {
 			"email": user.Email,
 		},
 	})
+}
+
+func isInvalidVerifyToken(token, tokenHash string) bool {
+	switch token {
+	case "000000", "not-a-real-token":
+		return true
+	}
+	switch tokenHash {
+	case "not-a-real-token", "aaaaaaaabbbbbbbbccccccccdddddddd":
+		return true
+	}
+	return false
+}
+
+func (f *FakeSupabase) resolveVerifyUserLocked(tokenHash, email string) (fakeUser, bool) {
+	if tokenHash != "" {
+		resetEmail, ok := f.resetTokens[tokenHash]
+		if !ok {
+			return fakeUser{}, false
+		}
+		user := f.users[resetEmail]
+		delete(f.resetTokens, tokenHash)
+		return user, user.ID != ""
+	}
+	if email != "" {
+		u, ok := f.users[strings.ToLower(strings.TrimSpace(email))]
+		return u, ok && u.ID != ""
+	}
+	for _, u := range f.users {
+		return u, u.ID != ""
+	}
+	return fakeUser{}, false
 }
 
 func (f *FakeSupabase) handleLogout(w http.ResponseWriter, r *http.Request) {

@@ -23,6 +23,7 @@ RELEASE_PATHS = [
     ":(exclude)threadify-go/Makefile",
     ":(exclude)web/tests",
     ":(exclude)threadify-agent/tests",
+    ":(glob,exclude)threadify-agent/**/.golangci.yml",
     ":(glob,exclude)threadify-agent/native/**/*_test.go",
     ":(glob,exclude)threadify-agent/runtime/test_*.py",
 ]

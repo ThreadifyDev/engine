@@ -102,6 +102,7 @@ class EngineVersionTests(unittest.TestCase):
             "threadify-go/tests/go.sum", "threadify-go/internal/service/tests/common/helpers.go",
             "threadify-go/shared/testutil/example.go", "threadify-go/pkg/rulebook/example_test.go",
             "threadify-go/.golangci.yml", "threadify-go/shared/.golangci.yml",
+            "threadify-agent/.golangci.yml", "threadify-agent/native/.golangci.yml",
             "threadify-agent/native/example_test.go", "threadify-agent/runtime/test_prune.py",
             "threadify-agent/tests/smoke/test_agent.py", "web/tests/agent.test.mjs",
         ):
