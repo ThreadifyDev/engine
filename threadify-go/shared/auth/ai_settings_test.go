@@ -382,3 +382,53 @@ func TestAIGatewayValidationAndRealMTLSProbeUnit(t *testing.T) {
 	require.Contains(t, code, "tls")
 }
 
+func TestAIGatewayHostedModelReload(t *testing.T) {
+	defaults := AIGatewayDefaults{
+		Enabled: true, Auth: "threadify_license", RegistryURL: "https://registry.example.test",
+		BaseURL: "https://registry.example.test/api/ai/v1", Model: "threadify-agent",
+		LicenseKey: "fixture-license", InstallationID: "fixture-installation",
+	}
+	service := &BrowserService{}
+	selected, err := service.resolveCandidateGateway(nil, defaults, AISettingsUpdate{
+		Auth: defaults.Auth, BaseURL: defaults.BaseURL, Model: "deepseek/deepseek-flash",
+	})
+	require.NoError(t, err)
+	saved := &aiSettingsRow{Enabled: true, Auth: selected.Auth, BaseURL: selected.BaseURL, Model: selected.Model}
+	reloaded, err := service.resolveGatewayForTest(saved, defaults, nil)
+	require.NoError(t, err)
+	require.Equal(t, "deepseek/deepseek-flash", reloaded.Model)
+	header, err := resolveGatewayAuthHeader(reloaded)
+	require.NoError(t, err)
+	require.Equal(t, "Bearer fixture-license", header)
+	require.Equal(t, "threadify-agent", buildAISettingsView(reloaded, defaults, true, nil).ConfigDefault.Model)
+
+	custom, err := service.resolveCandidateGateway(saved, defaults, AISettingsUpdate{
+		Auth: "custom", BaseURL: "https://custom.example.test/v1", Model: "local-model",
+	})
+	require.NoError(t, err)
+	header, err = resolveGatewayAuthHeader(custom)
+	require.NoError(t, err)
+	require.Empty(t, header)
+}
+
+func TestAIGatewayCLIModelPropagationUnit(t *testing.T) {
+	defaults := AIGatewayDefaults{
+		Enabled:  true,
+		Auth:     "custom",
+		BaseURL:  "https://gw.internal.test/v1/",
+		Model:    "org/web-model",
+		CLIModel: "  org/cli-model  ",
+	}
+
+	eff := defaultGatewayFromConfig(defaults)
+	require.Equal(t, "org/cli-model", eff.CLIModel)
+
+	svc := &BrowserService{}
+	candidate, err := svc.resolveCandidateGateway(nil, defaults, AISettingsUpdate{
+		BaseURL: "https://gw.override.test/v1",
+		Model:   "org/override-model",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "org/cli-model", candidate.CLIModel)
+}
+

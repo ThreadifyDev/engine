@@ -139,17 +139,15 @@ export THREADIFY_CONFIG_PATH=/absolute/path/to/engine/config.yaml
 
 ### Hosted Threadify gateway
 
-To use the stateless Threadify Web API gateway, set `ai.gateway.auth: threadify_license`,
-`base_url` to the deployed gateway's `/v1` URL, and `model: threadify-agent`.
-Harnest reuses the Engine's `license_key` (or legacy `registry.license_key`) and optional `registry.installation_id`
-(or their `THREADIFY_LICENSE_KEY` / `THREADIFY_INSTALLATION_ID` environment fallbacks).
-No extra provider key is needed. This mode cannot be combined with `api_key_env`.
-It requires HTTPS except for loopback tests. The same TLS settings support private
-CAs and incoming mTLS at the gateway's reverse proxy.
+With `--with-agent` and no gateway configured, the licensed Engine supplies
+Registry's `/api/ai/v1` endpoint and the `threadify-agent` alias to Harnest.
+Registry selects the model and charges prepaid AI credits. A saved workspace
+gateway takes precedence. A custom gateway uses its own credentials.
 
-This is opt-in: custom gateways never receive the Threadify license automatically.
-There is no provisioned public URL yet. The hosted gateway is deployed separately
-from the private Threadify web services repository.
+For explicit hosted configuration, set `ai.gateway.auth` to `threadify_license`.
+The Engine uses `license_key` or `THREADIFY_LICENSE_KEY` and supplies the installation
+ID. This mode requires HTTPS except on loopback and cannot be combined with
+`api_key_env`.
 
 ### Production activation
 
@@ -175,18 +173,16 @@ a compatible agent service, not another Engine.
 cannot be combined. See [Engine agent setup](../threadify-go/docs/AGENT.md) for
 persistent caches, offline installation, Docker, and startup diagnostics.
 
-The production artifact excludes `extensions/threadify`: it is an SDK
-demonstration. Production
-workspace tools authenticate as the signed-in caller and need no SDK service key.
-The proxy exposes only conversation/session/client-tool routes and the Engine
-provides `/v1/agent/identity` for caller verification.
+Production workspace tools authenticate as the signed-in caller and need no SDK
+service key. The proxy exposes only conversation/session/client-tool routes and
+the Engine provides `/v1/agent/identity` for caller verification.
 
-### Manual development and SDK examples
+### Manual development
 
-The following workflow launches the source tree, including its demonstration
-extension. Use a CLI compatible with the pinned runtime snapshot. Its default uses
-Qwen through Ollama; `qwen3.5:cloud` is cloud-backed and requires Ollama sign-in.
-Set `LITELLM_MODEL=ollama_chat/<model>` for another installed tool-capable model:
+The following workflow launches the source tree. Use a CLI compatible with the
+pinned runtime snapshot. Its default uses Qwen through Ollama; `qwen3.5:cloud`
+is cloud-backed and requires Ollama sign-in. Set
+`LITELLM_MODEL=ollama_chat/<model>` for another installed tool-capable model:
 
 ```bash
 export LITELLM_MODEL=ollama_chat/qwen3.5:cloud
@@ -194,23 +190,16 @@ export OLLAMA_API_BASE=http://127.0.0.1:11434
 export THREADIFY_ENGINE_URL=http://127.0.0.1:8081
 export THREADIFY_AUTH_MODE=engine
 export THREADIFY_GRAPHQL_URL=http://127.0.0.1:8081/graphql
-export THREADIFY_API_KEY=... # Existing SDK extension's service credential.
 ```
 
 Existing `.env` configuration can supply these values. Do not place secrets in
 `config.yaml`. Connection settings are inherited from the process environment;
 literal `spec.environment` entries can override exported values.
-The retained SDK extension opens its service websocket on startup;
-its service credential is separate from each caller's authorization.
 
 For deployments using externally issued JWTs, explicitly set
 `THREADIFY_AUTH_MODE=jwks` and configure `THREADIFY_JWKS_URL`,
 `THREADIFY_JWKS_AUDIENCE`, and `THREADIFY_JWKS_ISSUER`. Browser sessions require
 `engine` mode; there is no fallback from failed Engine verification to JWKS.
-
-The runtime and development environments use the Threadify SDK 0.7.0 wheel
-in [`runtime/sdk`](runtime/sdk). Both Harnest locks pin its SHA-256. ADK 2.14.0
-allows the OpenTelemetry versions that work with the SDK's protobuf 7 dependency.
 
 Use Go 1.25 or later and Harnest 2.9.0 built with the
 [pinned wheel](runtime/vendor/README.md). Run from the repository root.
@@ -225,11 +214,6 @@ harnest test threadify-agent --smoke --python "$python_bin"
 harnest compile threadify-agent --output /tmp/threadify-agent-compiled
 harnest serve threadify-agent --port 8090 --reload
 ```
-
-To refresh the SDK before a PyPI release, build the wheel from the Python SDK
-checkout with `SOURCE_DATE_EPOCH=1704067200 uv build --wheel threadify-sdk-python --out-dir /tmp/threadify-sdk-wheels`.
-Replace the wheel in `threadify-agent/runtime/sdk` and update both dependency
-ranges in the agent and extension projects when changing SDK minor versions.
 
 Refresh the project lock and both Harnest profiles after changing dependencies.
 

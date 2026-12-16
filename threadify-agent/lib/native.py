@@ -32,12 +32,6 @@ def hook(op, **inputs):
     return value
 
 
-async def inspect_integration_operations() -> dict:
-    """Read the caller's connected Fused operation schemas. Does not execute an operation."""
-    credential = await context.credentials.resolve("threadify-process", scopes=("process:design",))
-    return await asyncio.to_thread(hook, "integrations", authorization=credential.reveal())
-
-
 class HarnestHost:
     """Expose Harnest-owned credentials and child sessions to the trusted Go unit."""
 
@@ -45,12 +39,14 @@ class HarnestHost:
         # Harnest owns the child lifetime, including cleanup after cancellation.
         self._children = WeakValueDictionary()
         self._running = {}
+        self._sessions = {}
 
     async def start(self):
         pass
 
     async def close(self):
         self._children.clear()
+        self._sessions.clear()
 
     async def connection(self, audience, scope):
         credential = await context.credentials.resolve(audience, scopes=(scope,))
@@ -72,12 +68,13 @@ class HarnestHost:
         from harnest.lib.ai_gateway import configured_model
 
         key = self._key(handle)
+        active = context.current()
+        self._sessions[key] = (active.user_id, active.session_id)
         self._running[key] = asyncio.current_task()
         try:
             child = self._children.get(key)
             if child is None:
-                agent = Agent(name=name, model=configured_model(), history="turn", instruction=instruction,
-                              tools=(inspect_integration_operations,) if integrations else ())
+                agent = Agent(name=name, model=configured_model(), history="turn", instruction=instruction)
                 child = await SubAgent(agent, request_timeout=timeout).start()
                 self._children[key] = child
             # ADK checks the session identity when resolving caller credentials.
@@ -91,8 +88,21 @@ class HarnestHost:
 
     async def finish(self, handle):
         key = self._key(handle)
-        task = self._running.get(key)
-        if task is not None:
+        await self._close_key(key)
+
+    async def close_session(self, *, user_id: str, session_id: str) -> None:
+        """Cancel and close any running specialists associated with a deleted session."""
+        matching = [
+            key for key, owner in list(self._sessions.items())
+            if owner == (user_id, session_id)
+        ]
+        for key in matching:
+            await self._close_key(key)
+
+    async def _close_key(self, key) -> None:
+        self._sessions.pop(key, None)
+        task = self._running.pop(key, None)
+        if task is not None and not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         child = self._children.pop(key, None)

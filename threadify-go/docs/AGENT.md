@@ -15,7 +15,12 @@ When configured, the browser shows one agent launcher on every signed-in page.
 
 ## Local agent
 
-Add a gateway to the Engine YAML:
+When you start a licensed Engine with `--with-agent` and no gateway settings,
+the bundled agent uses Registry's `threadify-agent` alias. Hosted inference
+consumes prepaid AI credits. You can choose a different hosted model in
+**Settings → AI** or set `THREADIFY_AI_GATEWAY_MODEL` at deployment.
+
+To run inference locally, configure a personal gateway before starting the Engine.
 
 ```yaml
 ai:

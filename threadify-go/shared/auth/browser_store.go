@@ -21,17 +21,6 @@ type verifiedSessionEntry struct {
 	claims    *TokenClaims
 }
 
-// IsVerifiedBrowserUser is true only after BrowserService.Wrap has verified a
-// user's dashboard cookie and CSRF protection. A forwarded bearer credential
-// authenticates API calls but cannot approve an agent's own resource proposals.
-func IsVerifiedBrowserUser(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	entry, ok := ctx.Value(verifiedSessionCtxKey{}).(verifiedSessionEntry)
-	return ok && entry.claims != nil && entry.claims.PrincipalType == "user"
-}
-
 func withVerifiedBrowserSession(ctx context.Context, token string, claims *TokenClaims) context.Context {
 	if ctx == nil || token == "" || claims == nil {
 		return ctx

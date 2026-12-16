@@ -38,7 +38,7 @@ def stage_source(source):
     shutil.copy2(ROOT / TOOLS, source / TOOLS)
     names = (
         "agent.py", "agent-card.yaml", "config.yaml", "instructions.md", "pyproject.toml",
-        "harnest.lock", "harnest-runtime.lock", "runtime/sdk", "lib", "lifecycle", "tools",
+        "harnest.lock", "harnest-runtime.lock", "lib", "lifecycle", "tools",
         "models", "subagents", "agent-plugins", "mcp", "sandbox",
     )
     for name in names:
@@ -116,7 +116,7 @@ def main():
             requirements.write_text(lock)
             subprocess.run([
                 "uv", "pip", "sync", "--python", python, "--target", str(packages),
-                "--find-links", str(ROOT / "runtime/sdk"), "--require-hashes", str(requirements),
+                "--require-hashes", str(requirements),
             ], check=True)
         env = dict(os.environ, PYTHONPATH=str(packages), PYTHONDONTWRITEBYTECODE="1", LITELLM_LOCAL_MODEL_COST_MAP="True")
         build_tools(python, env)

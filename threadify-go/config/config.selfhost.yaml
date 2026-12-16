@@ -1,14 +1,38 @@
-# Threadify Engine: dashboard, APIs and persistence workers in one process.
+# Threadify Engine: dashboard, APIs, embedded NATS, and persistence workers in one process.
 # A Threadify license is required. Get one at https://threadify.dev/signup.
 license_key: "$THREADIFY_LICENSE_KEY"
 
-# Optional AI: start with `threadify serve --with-agent` (or THREADIFY_WITH_AGENT=true)
-# and configure ai.gateway (or THREADIFY_AI_GATEWAY_URL / THREADIFY_AI_GATEWAY_MODEL,
-# plus optional THREADIFY_AI_GATEWAY_API_KEY_ENV and mTLS PEM paths, or Settings -> AI).
-# Auth defaults to `custom` so self-hosted gateways never receive your Threadify license.
-# Cloud-hosted instances set THREADIFY_AI_GATEWAY_AUTH=threadify_license to use Threadify Cloud.
-# Alternatively set ai.agent.url to an external agent's HTTP(S) origin.
-# With neither option, all agentic UI features are hidden. See docs/AGENT.md.
+server:
+  host: 0.0.0.0
+  port: 8081
+  # Public address for SDKs and exporters; Settings -> Engine can override it.
+  public_url: "$THREADIFY_PUBLIC_URL:"
+  # Exact origin users open the dashboard from (browser sign-in).
+  browser_origin: "$THREADIFY_BROWSER_ORIGIN:"
+
+postgres:
+  url: "$POSTGRES_URL"
+  max_connections: 40
+  max_idle_connections: 10
+
+security:
+  # Optional AES-256-GCM master key to encrypt hybrid Ed25519 + ML-DSA-65 signing key
+  # seeds at rest in PostgreSQL. Signing keys auto-generate on first startup.
+  signing_master_key: "$THREADIFY_SIGNING_MASTER_KEY:"
+
+logging:
+  level: info
+
+# Embedded NATS starts automatically (stored in data/jetstream beside the binary).
+# Uncomment for multi-replica or split --mode engine/writer deployments:
+# nats:
+#   mode: external
+#   url: "nats://nats.example.com:4222"
+
+# Optional AI assistant: start with `threadify-engine --with-agent` (or THREADIFY_WITH_AGENT=true)
+# and configure ai.gateway (or THREADIFY_AI_GATEWAY_* env vars / Settings -> AI).
+# Auth defaults to `custom` so self-hosted gateways never receive your Threadify license;
+# set auth: threadify_license to use Threadify Cloud. See docs/AGENT.md.
 # ai:
 #   gateway:
 #     auth: custom
@@ -19,208 +43,3 @@ license_key: "$THREADIFY_LICENSE_KEY"
 #     #   ca_file: certs/gateway-ca.pem
 #     #   cert_file: certs/client.pem
 #     #   key_file: certs/client-key.pem
-
-server:
-  # Public address for SDKs and exporters; Settings > Engine can override it.
-  public_url: "$THREADIFY_PUBLIC_URL:"
-  # Exact origin users open the dashboard from (browser sign-in).
-  browser_origin: "$THREADIFY_BROWSER_ORIGIN:"
-  port: 8081
-  host: 0.0.0.0
-
-postgres:
-  url: "$POSTGRES_URL"
-  max_connections: 40
-  max_idle_connections: 10
-
-queue:
-  ttl_seconds: 7776000
-
-thread_activities:
-  batch_size: 100
-  batch_timeout_ms: 1000
-
-# WebSocket configuration
-websocket:
-  handshake_timeout_seconds: 10
-  read_buffer_size: 1024
-  write_buffer_size: 1024
-  max_in_flight_max: 100      # Maximum allowed maxInFlight per client
-  max_in_flight_default: 10   # Default maxInFlight if not specified
-  read_deadline_seconds: 60   # Close connection if no message received in this window
-
-
-cache:
-  rulebook_ttl_ms: 18000000    # Rulebook data expires after 5 hours (hot cache, PostgreSQL fallback)
-  thread_ttl_ms: 18000000      # Thread data expires after 5 hours (hot cache, PostgreSQL fallback)
-  step_event_ttl_ms: 18000000  # Step events expire after 5 hours (hot cache, PostgreSQL fallback)
-  session_ttl_ms: 1800000      # WebSocket session expires after 30 minutes (short-lived, no persistence)
-  plan_ttl_ms: 10000           # Plan cache expires after 10s (fail safe short config)
-
-  # LRU cache sizes for in-memory caching
-  lru:
-    rulebook_cache_size: 1000        # Rulebook graph versions
-    thread_cache_size: 10000         # Thread metadata
-    role_cache_size: 50000           # User roles per thread
-    step_status_cache_size: 100000   # Step status for duplicate detection
-
-# Invitation configuration
-invitations:
-  default_permissions: "read,write"    # Default permissions for invitations
-  default_expiry: "24h"               # Default expiry for invitation tokens
-  max_expiry: "7d"                    # Maximum allowed expiry
-  # allowed_roles removed - roles now validated dynamically against rulebook parties
-
-# Thread access batching configuration
-thread_access:
-  batch_size: 25              # Flush when buffer reaches this size
-  batch_timeout_ms: 50        # Flush every 50ms (hybrid: whichever comes first)
-  buffer_size: 100            # Channel buffer size for async writes
-
-logging:
-  level: info
-
-# Performance monitoring configuration
-performance:
-  # Enable performance monitoring (time.Now() calls and [PERF] logs)
-  # Set to false in production to eliminate GC pressure from timing operations
-  # Recommended: true for dev/staging, false for production
-  monitoring_enabled: false
-
-# Security configuration
-security:
-  # Optional master key used to encrypt hybrid Ed25519 + ML-DSA-65 signing key
-  # seeds at rest in PostgreSQL (AES-256-GCM). Signing keys are auto-generated
-  # on first startup; public keys are published at /.well-known/threadify-keys.json.
-  signing_master_key: "$THREADIFY_SIGNING_MASTER_KEY:"
-
-# Timeout configuration for context operations
-timeouts:
-  default_operation_seconds: 30      # Default timeout for most operations
-  validation_seconds: 60             # Timeout for async validations
-  database_query_seconds: 10         # Timeout for database queries
-  nats_publish_seconds: 5            # Timeout for NATS publishing
-  archival_operation_seconds: 30     # Timeout for archival operations
-
-# Embedded NATS starts automatically. Data defaults to data/jetstream beside
-# the installed binary. A nats section is only needed for advanced overrides.
-
-# Notification system configuration
-notification_system:
-  # System-defined notification scopes
-  scopes:
-    owner:
-      description: "Full access to all notifications"
-      permissions:
-        - all_violations
-        - all_completions
-        - thread_lifecycle
-
-    participant:
-      description: "Normal access for active parties"
-      permissions:
-        - own_step_violations
-        - critical_violations
-        - completions
-        - thread_lifecycle
-
-    observer:
-      description: "Read-only access for monitoring"
-      permissions:
-        - completions
-        - thread_lifecycle
-
-  # Default scope if not specified
-  default_scope: participant
-
-# Archiver service configuration
-archiver:
-  enabled: true
-  metrics_port: 9091
-
-  # Buffer settings per queue type
-  buffers:
-    thread_step_state:
-      size: 100
-      flush_interval_ms: 10000
-    thread_metadata:
-      size: 50
-      flush_interval_ms: 5000
-    thread_access:
-      size: 50
-      flush_interval_ms: 5000
-    thread_validations:
-      size: 100
-      flush_interval_ms: 5000
-
-  # Partitioned activity streams (global streams with partitioning)
-  activity_streams:
-    enabled: true
-    num_partitions: 10
-    workers_per_instance: 3
-    buffer_size: 200
-    flush_interval_ms: 5000
-    max_buffer_size: 1000
-    trim_enabled: true
-    trim_maxlen: 10000
-
-  # Retry configuration for failed writes
-  retry:
-    max_attempts: 6
-    initial_backoff_ms: 1000
-    max_backoff_ms: 16000
-
-  # Stream configuration
-  streams:
-    consumer_group: "archiver-group"
-    block_timeout_ms: 5000
-    batch_size: 100
-    step_state_flush_interval_ms: 5000  # Flush interval for step state archival (default: 5 seconds)
-
-
-# Worker pool configuration for bounded concurrency
-worker_pools:
-  validation:
-    min_workers: 10              # CPU cores (default: runtime.NumCPU())
-    max_workers: 40              # 4x CPU cores
-    queue_size: 5000
-    scale_up_threshold: 500
-    scale_down_after_ms: 30000   # 30 seconds
-    job_timeout_ms: 60000        # 60 seconds
-    submit_retry_wait_ms: 10     # Non-blocking: drop immediately if full
-
-  notification:
-    min_workers: 20              # 2x CPU cores
-    max_workers: 80              # 8x CPU cores
-    queue_size: 10000
-    scale_up_threshold: 1000
-    scale_down_after_ms: 60000   # 60 seconds
-    job_timeout_ms: 30000        # 30 seconds
-    submit_retry_wait_ms: 0      # Non-blocking: drop immediately if full
-
-  writeback:
-    min_workers: 2
-    max_workers: 10              # CPU cores
-    queue_size: 2000
-    scale_up_threshold: 200
-    scale_down_after_ms: 120000  # 120 seconds
-    job_timeout_ms: 10000        # 10 seconds
-    submit_retry_wait_ms: 10      # Drop immediately (low priority)
-
-  archival:
-    min_workers: 10              # CPU cores
-    max_workers: 40              # 4x CPU cores
-    queue_size: 5000
-    scale_up_threshold: 500
-    scale_down_after_ms: 60000   # 60 seconds
-    job_timeout_ms: 15000        # 15 seconds
-    submit_retry_wait_ms: 10    # Try harder before dropping (audit data)
-
-  activity:
-    min_workers: 5               # CPU cores / 2
-    max_workers: 20              # 2x CPU cores
-    queue_size: 2000
-    scale_up_threshold: 200
-    scale_down_after_ms: 60000   # 60 seconds
-    job_timeout_ms: 30000        # 30 seconds
-    submit_retry_wait_ms: 10     # Brief retry

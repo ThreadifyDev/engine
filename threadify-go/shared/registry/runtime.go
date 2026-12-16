@@ -27,6 +27,9 @@ import (
 )
 
 const (
+	// DefaultAgentModel lets Registry choose the hosted model and its current price.
+	DefaultAgentModel = "threadify-agent"
+
 	// DefaultURL lets standard deployments configure only their license key.
 	DefaultURL     = "https://registry.usefused.com"
 	InputBytes     = "threadify.input.bytes"
@@ -45,6 +48,14 @@ func (c Config) EffectiveURL() string {
 		urlValue = DefaultURL
 	}
 	return strings.TrimRight(urlValue, "/")
+}
+
+// EffectiveLicenseKey keeps the agent and Registry handshake on the same credential.
+func (c Config) EffectiveLicenseKey() string {
+	if c.LicenseKey != "" {
+		return c.LicenseKey
+	}
+	return os.Getenv("THREADIFY_LICENSE_KEY")
 }
 
 // AIGatewayURL derives Registry's consolidated model-only AI gateway base URL (/api/ai/v1) from the Registry origin.
@@ -147,9 +158,7 @@ func resolveConfig(c Config) Config {
 		c.URL = DefaultURL
 	}
 	// Credential resolution is unchanged: a default endpoint never supplies a license.
-	if c.LicenseKey == "" {
-		c.LicenseKey = os.Getenv("THREADIFY_LICENSE_KEY")
-	}
+	c.LicenseKey = c.EffectiveLicenseKey()
 	// Optional identity overrides remain available for existing installations.
 	if c.InstallationID == "" {
 		c.InstallationID = os.Getenv("THREADIFY_INSTALLATION_ID")

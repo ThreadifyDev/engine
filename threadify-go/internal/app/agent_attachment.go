@@ -6,9 +6,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"github.com/threadify/engine/internal/processdesign"
 	"github.com/threadify/engine/pkg/processdocs"
 )
+
+const maxAttachmentCharacters = 10_000
 
 // Extract a chat attachment without creating a process or persisting a file.
 func agentAttachment() gin.HandlerFunc {
@@ -44,7 +45,7 @@ func agentAttachment() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 			return
 		}
-		if utf8.RuneCountInString(doc.Text) > processdesign.MaxDocumentCharacters {
+		if utf8.RuneCountInString(doc.Text) > maxAttachmentCharacters {
 			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Split this document into files of up to 10,000 characters each."})
 			return
 		}

@@ -34,8 +34,8 @@ def check(root=ROOT):
                     "source/.harnest/units/go/threadify-tools.exe"}.issubset(files):
                 raise ValueError(f"compiled agent is missing required entry points: {platform}")
             units = {Path(name).stem for name in files if name.startswith("source/tools/") and name.endswith(".unit")}
-            if len(units) != 16 or any(f"source/tools/{name}.py" in files for name in units):
-                raise ValueError(f"expected 16 compiled server tools: {platform}")
+            if len(units) != 10 or any(f"source/tools/{name}.py" in files for name in units):
+                raise ValueError(f"expected 10 compiled server tools: {platform}")
     print("All four native agents and pinned runtime archives verified")
 
 

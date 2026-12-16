@@ -1,24 +1,11 @@
-import { processPhase } from './process-activity';
 import type { AgentMessage } from './agent-preview';
 
 type ToolActivity = NonNullable<AgentMessage['tools']>[number];
 
 export function toolResult(id: string, name: string, result: unknown): ToolActivity {
   const data = result && typeof result === 'object' ? result as Record<string, unknown> : {};
-  const process = processPhase(name);
   const failed = data.ok === false || data.status === 'error' || data.status === 'needs_retry';
-  const ready = process === 'generation' ? 'resources_ready_for_review' : 'understanding_ready';
-  const status = failed ? 'failed' : process && data.status !== ready ? 'partial' : 'completed';
-  return { id, name, status, ...(process && typeof data.design_id === 'string' ? { designId: data.design_id } : {}) };
-}
-
-// Subsequent waves continue one saved run. Keep individual call IDs for
-// matching SSE results, but show a single step for that run in the timeline.
-export function activitySteps(tools: ToolActivity[]): ToolActivity[] {
-  return tools.filter((tool, index) => {
-    const next = tools[index + 1];
-    return !processPhase(tool.name) || tool.name !== next?.name || tool.designId !== next.designId;
-  });
+  return { id, name, status: failed ? 'failed' : 'completed' };
 }
 
 // These already have explicit browser-side lifecycle entries, whose IDs differ

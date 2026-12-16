@@ -3,6 +3,7 @@ package agentbundle
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -109,6 +110,70 @@ func TestPrepareGatewayConfigWritesMTLSAndIsolatesSecrets(t *testing.T) {
 			t.Fatalf("expected %s to be written: %v", name, err)
 		}
 	}
+}
+
+func TestPrepareGatewayConfigWritesOptionalCLIModel(t *testing.T) {
+	t.Run("writes cli_model when configured", func(t *testing.T) {
+		work := t.TempDir()
+		cfgPath, _, err := prepareGatewayConfig(work, Options{
+			Gateway: &GatewayConfig{
+				Enabled:  true,
+				Auth:     "custom",
+				BaseURL:  "https://gw.internal.test/v1",
+				Model:    "org/web-model",
+				CLIModel: "  org/cli-model  ",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			AI struct {
+				Gateway map[string]any `json:"gateway"`
+			} `json:"ai"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.AI.Gateway["cli_model"] != "org/cli-model" {
+			t.Fatalf("expected cli_model org/cli-model in runtime-ai-config.yaml, got %#v", doc.AI.Gateway["cli_model"])
+		}
+	})
+
+	t.Run("omits cli_model when empty or whitespace", func(t *testing.T) {
+		work := t.TempDir()
+		cfgPath, _, err := prepareGatewayConfig(work, Options{
+			Gateway: &GatewayConfig{
+				Enabled:  true,
+				Auth:     "custom",
+				BaseURL:  "https://gw.internal.test/v1",
+				Model:    "org/web-model",
+				CLIModel: "   ",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			AI struct {
+				Gateway map[string]any `json:"gateway"`
+			} `json:"ai"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := doc.AI.Gateway["cli_model"]; exists {
+			t.Fatalf("expected cli_model to be omitted, got %#v", doc.AI.Gateway["cli_model"])
+		}
+	})
 }
 
 // Opt-in real portable runtime smoke test; does not call a model or require a service key.

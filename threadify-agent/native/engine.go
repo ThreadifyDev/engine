@@ -49,13 +49,6 @@ func (e *engine) connect(audience string) error {
 	if e.host("connection", object{"audience": audience, "scope": scopes[audience]}, &e.settings) != nil || e.settings.Authorization == "" {
 		return errors.New("Threadify rejected the caller's credentials.")
 	}
-	if audience == "threadify-process" {
-		origin, err := engineOrigin(e.settings.Engine)
-		if err != nil {
-			return err
-		}
-		e.settings.Engine = origin
-	}
 	return nil
 }
 
@@ -99,8 +92,10 @@ func request(ctx context.Context, method, endpoint, authorization string, payloa
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if authorization != "" {
+	if strings.HasPrefix(strings.ToLower(authorization), "bearer ") {
 		req.Header.Set("Authorization", authorization)
+	} else if authorization != "" {
+		req.Header.Set("X-API-Key", authorization)
 	}
 	req.Header.Set("User-Agent", "threadify-harnest-agent/0.1.0")
 	httpClient := http.Client{Transport: client.Transport, CheckRedirect: client.CheckRedirect}

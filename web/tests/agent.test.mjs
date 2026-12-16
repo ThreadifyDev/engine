@@ -144,20 +144,20 @@ test('code rulebook drafts reject non-TypeScript source', async () => {
 });
 
 test('rulebook and trace navigation lands on the new pages', () => {
-  assert.equal(navigationPath({ page: 'processes' }), '/u/processes');
-  assert.equal(navigationPath({ page: 'process', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/processes/123e4567-e89b-12d3-a456-426614174000');
-  assert.throws(() => navigationPath({ page: 'process', id: '../settings' }));
+  assert.throws(() => navigationPath({ page: 'processes' }));
+  assert.throws(() => navigationPath({ page: 'process', id: '123e4567-e89b-12d3-a456-426614174000' }));
   assert.equal(navigationPath({ page: 'rulebooks' }), '/u/rulebooks');
   assert.equal(navigationPath({ page: 'trace_settings' }), '/u/connectors?tab=opentelemetry');
   assert.equal(navigationPath({ page: 'rulebook', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/rulebooks/123e4567-e89b-12d3-a456-426614174000');
   assert.equal(navigationPath({ page: 'thread', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/threads/123e4567-e89b-12d3-a456-426614174000');
 });
 
-test('process navigation checks agent permission and approval is never a frontend tool', async () => {
+test('process UI routes and approval are never frontend tools', async () => {
   let navigated = false;
-  const host = { can: () => false, navigate: async () => { navigated = true; } };
+  const host = { can: () => true, navigate: async () => { navigated = true; } };
   const signal = new AbortController().signal;
   assert.equal((await executeFrontendTool(call('navigate_ui', { page: 'processes' }), host, signal)).ok, false);
+  assert.equal((await executeFrontendTool(call('navigate_ui', { page: 'process', id: '123e4567-e89b-12d3-a456-426614174000' }), host, signal)).ok, false);
   assert.equal(navigated, false);
   assert.equal((await executeFrontendTool(call('approve_process', { revision: 1 }), host, signal)).ok, false);
   assert.equal((await executeFrontendTool(call('apply_process', { revision: 1 }), host, signal)).ok, false);
@@ -285,19 +285,4 @@ test('question answers show continuation progress while JSON waits and resume th
     assert.deepEqual(JSON.parse(calls[1].options.body), { output: { ok: true, answer: 'Jira' } });
     assert.equal(events.at(-1).status, 'completed');
   } finally { Object.assign(globalThis, saved); }
-});
-
-test('agent opens process setup in place and navigates only to a specific review', async () => {
-  const events = [];
-  const host = {
-    can: permission => permission === 'agent.use',
-    openProcessSetup: () => events.push('setup'),
-    navigate: async path => events.push(path),
-  };
-  const signal = new AbortController().signal;
-  const id = '123e4567-e89b-12d3-a456-426614174000';
-  for (const args of [{ page: 'processes' }, { page: 'process', id }]) {
-    assert.equal((await executeFrontendTool(call('navigate_ui', args), host, signal)).ok, true);
-  }
-  assert.deepEqual(events, ['setup', '/u/processes/' + id]);
 });

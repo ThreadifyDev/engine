@@ -301,6 +301,9 @@ func prepareGatewayConfig(work string, options Options) (string, map[string]stri
 		"base_url": strings.TrimRight(strings.TrimSpace(gw.BaseURL), "/"),
 		"model":    strings.TrimSpace(gw.Model),
 	}
+	if cliModel := strings.TrimSpace(gw.CLIModel); cliModel != "" {
+		gatewayMap["cli_model"] = cliModel
+	}
 	extraEnv := configureGatewayAuth(authMode, gw, gatewayMap)
 	tlsMap, err := configureGatewayTLS(work, gw)
 	if err != nil {

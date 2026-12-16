@@ -15,7 +15,6 @@ const output = await build({
       import React from 'react';
       import { renderToStaticMarkup } from 'react-dom/server';
       import { MemoryRouter } from 'react-router';
-      import AgentSidebar from './app/components/agent/AgentSidebar';
       import SideNav from './app/components/SideNav';
       import ThreadsGettingStarted from './app/components/thread/ThreadsGettingStarted';
       import ThreadsSdkGuide, { TriggerOnlyStepGuide } from './app/components/thread/ThreadsSdkGuide';
@@ -24,13 +23,9 @@ const output = await build({
       import DashboardSetupGuides from './app/components/dashboard/DashboardSetupGuides';
       import RulebookGettingStarted from './app/components/rulebooks/RulebookGettingStarted';
       import { DOCS_URL } from './app/components/GettingStartedGuide';
-      import { AgentStateContext } from './app/components/agent/agent-context';
       export { DOCS_URL };
       const wrap = el => renderToStaticMarkup(React.createElement(MemoryRouter, { initialEntries: ['/u/dashboard'] }, el));
       export const renderSideNav = props => wrap(React.createElement(SideNav, props));
-      export const renderSetup = (draft = {}, extra = {}) => wrap(React.createElement(AgentStateContext.Provider, { value: {
-        agentStatus: {status: 'ready'}, messages: [], context: { title: 'Dashboard' }, processSetup: {text: '', files: [], ...draft}, ...extra
-      } }, React.createElement(AgentSidebar, { isCompact: false })));
       export const renderThreadsGettingStarted = () => wrap(React.createElement(ThreadsGettingStarted));
       export const renderTriggerOnlyGuide = () => wrap(React.createElement(TriggerOnlyStepGuide));
       export const renderThreadsSdkGuide = props => wrap(React.createElement(ThreadsSdkGuide, props));
@@ -61,7 +56,6 @@ new Function('require', 'module', 'exports', output.outputFiles[0].text)(
 const {
   DOCS_URL,
   renderSideNav,
-  renderSetup,
   renderThreadsGettingStarted,
   renderThreadsSdkGuide,
   renderTriggerOnlyGuide,
@@ -142,47 +136,6 @@ test('RulebookGettingStarted keeps its three-card Rulebook layout via shared gui
   assert.match(html, /Use the CLI/);
   assert.match(html, /Write in the browser/);
   assert.match(html, /Use existing threads/);
-});
-
-test('setup opens in normal chat with a first question and optional documents', () => {
-  const setup = renderSetup({ files: [new File(['Steps'], 'steps.txt')] });
-  assert.match(setup, /walk me through/);
-  assert.match(setup, /Remove steps.txt/);
-  assert.match(setup, /Resume a process/);
-  assert.match(setup, /Dismiss process design skill/);
-  assert.doesNotMatch(setup, /Process name|Save draft|Save and analyze/);
-  assert.match(setup, /id="agent-message"/);
-  assert.doesNotMatch(setup, /type="submit"[^>]*disabled=""/);
-  assert.match(renderSetup(), /type="submit"[^>]*disabled=""/);
-  assert.doesNotMatch(renderSetup({text:'A refund'}), /type="submit"[^>]*disabled=""/);
-});
-
-test('starting the process skill keeps the conversation visible above the next question', () => {
-  const chat = renderSetup({}, { messages: [{ role: 'user', id: 'before', text: 'Map our hiring process' }] });
-  assert.match(chat, /Map our hiring process.*Process design skill.*walk me through/s);
-  assert.equal(chat.match(/id="agent-message"/g)?.length, 1);
-  assert.doesNotMatch(chat, /Back to chat/);
-});
-
-test('resuming reopens the saved question and its choices without a second composer', () => {
-  const resumed = renderSetup({ draft: { id:'draft-1', title:'Returns', intakeQuestion: {
-    question: 'Who approves refunds?', options: ['Finance', 'Support'], multiple: false,
-  } } });
-  assert.match(resumed, /Who approves refunds/);
-  assert.match(resumed, /Finance/);
-  assert.match(resumed, /Support/);
-  assert.match(resumed, /Send answer/);
-  assert.doesNotMatch(resumed, /id="agent-message"/);
-});
-
-test('a partial upload links to the saved draft and a dirty review blocks switching', () => {
-  const saved = renderSetup({ draft: {id:'draft-1'}, files:[new File(['a'], 'broken.pdf')], error: 'Invalid file' });
-  assert.match(saved, /Invalid file/);
-  assert.match(saved, /Retry remaining uploads/);
-  assert.match(saved, /href="\/u\/processes\/draft-1"/);
-  const blocked = renderSetup({}, {processReviewBlocked: true});
-  assert.match(blocked, /Back to review/);
-  assert.doesNotMatch(blocked, /Resume a process|id="agent-message"/);
 });
 
 test('trigger-only guide pairs service registration with the rule that dispatches it', () => {

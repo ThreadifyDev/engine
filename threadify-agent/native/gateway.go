@@ -77,17 +77,18 @@ func gateway(path string) (object, error) {
 	return r.gatewaySettings(path, root, ai)
 }
 
-func (r *configReader) gatewaySettings(path string, root, ai object) (object, error) {
-	g := r.mapping(ai["gateway"], "ai.gateway", "base_url", "model", "auth", "api_key_env", "tls")
-	base, model := r.field(g, "base_url"), r.field(g, "model")
-	keyName := r.field(g, "api_key_env")
-	auth := ""
-	if g["auth"] != nil {
-		auth = r.field(g, "auth")
+func (r *configReader) optionalField(m object, k string) string {
+	if m[k] == nil {
+		return ""
 	}
-	if r.err != nil {
-		return nil, r.err
-	}
+	return r.field(m, k)
+}
+
+func isInvalidCLIModelRune(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r)
+}
+
+func validateGatewaySettings(base, model, cliModel string) (*url.URL, error) {
 	u, valid := parseURL(base)
 	if !valid || u.RawQuery != "" || u.ForceQuery {
 		return nil, errors.New("ai.gateway.base_url must be an HTTP(S) URL without credentials, query or fragment")
@@ -95,7 +96,37 @@ func (r *configReader) gatewaySettings(path string, root, ai object) (object, er
 	if model == "" || strings.IndexFunc(model, unicode.IsSpace) >= 0 {
 		return nil, errors.New("ai.gateway.model must be a non-empty model identifier")
 	}
-	out := object{"base_url": strings.TrimRight(base, "/"), "model": model, "api_key": "", "installation_id": ""}
+	if cliModel != "" && strings.IndexFunc(cliModel, isInvalidCLIModelRune) >= 0 {
+		return nil, errors.New("ai.gateway.cli_model must be a valid model identifier")
+	}
+	return u, nil
+}
+
+func (r *configReader) gatewaySettings(path string, root, ai object) (object, error) {
+	g := r.mapping(ai["gateway"], "ai.gateway", "base_url", "model", "cli_model", "auth", "api_key_env", "tls")
+	base, model := r.field(g, "base_url"), r.field(g, "model")
+	cliModel := r.optionalField(g, "cli_model")
+	keyName := r.field(g, "api_key_env")
+	auth := r.optionalField(g, "auth")
+	if r.err != nil {
+		return nil, r.err
+	}
+	u, err := validateGatewaySettings(base, model, cliModel)
+	if err != nil {
+		return nil, err
+	}
+	normalizedAuth := auth
+	if normalizedAuth == "" {
+		normalizedAuth = "custom"
+	}
+	out := object{
+		"base_url":        strings.TrimRight(base, "/"),
+		"model":           model,
+		"cli_model":       cliModel,
+		"auth":            normalizedAuth,
+		"api_key":         "",
+		"installation_id": "",
+	}
 	if err := r.tls(g, out, path, u); err != nil {
 		return nil, err
 	}

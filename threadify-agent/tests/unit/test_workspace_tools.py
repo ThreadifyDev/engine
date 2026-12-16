@@ -7,9 +7,15 @@ from harnest.lib.native import hook
 
 
 def test_workspace_tools_are_discovered_and_client_stubs_are_not_server_actions(tools):
-    for name in ("list_rulebooks", "get_rulebook", "list_entity_profiles", "list_entity_profile_types", "list_process_designs"):
+    for name in ("list_rulebooks", "get_rulebook", "list_entity_profiles", "list_entity_profile_types"):
         assert name in tools
-    for name in ("get_page_context", "get_engine_settings", "navigate_ui", "open_rulebook_draft", "preview_draft", "get_chat_drafts", "ask_question"):
+    for removed in ("analyze_process", "create_process_design", "generate_process_resources", "get_process_design", "list_process_designs", "revise_process_design"):
+        assert removed not in tools
+    for name in (
+        "get_page_context", "get_engine_settings", "navigate_ui", "open_rulebook_draft",
+        "preview_draft", "get_chat_drafts", "ask_question",
+        "repo_list_files", "repo_search", "repo_read_file", "read_pdf", "test_rulebook_draft", "propose_rulebook",
+    ):
         assert getattr(tools[name], "__harnest_client_tool__", False)
 
 

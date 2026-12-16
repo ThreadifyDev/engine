@@ -3,14 +3,11 @@ import { Paperclip, X } from 'lucide-react';
 import { useAgent } from './agent-context';
 
 export default function AgentAttachments() {
-  const { processSetup, setProcessSetup, attachments, setAttachments, isSending } = useAgent();
+  const { attachments, setAttachments, isSending } = useAgent();
   const upload = useRef<HTMLInputElement>(null);
-  const files = processSetup?.files ?? attachments;
-  const disabled = processSetup ? processSetup.saving : isSending;
-  const update = (next: File[]) => {
-    if (processSetup) setProcessSetup({ ...processSetup, files: next });
-    else setAttachments(next);
-  };
+  const files = attachments;
+  const disabled = isSending;
+  const update = (next: File[]) => setAttachments(next);
   return <div className="min-w-0 flex-1 text-xs">
     <button type="button" disabled={disabled} title="PDF, DOCX, Markdown or text · up to 10 MB and 10,000 extracted characters per file" className="flex min-h-8 items-center gap-1.5 rounded-md px-1.5 font-bold text-stone-600 hover:bg-stone-100 disabled:opacity-50" onClick={() => upload.current?.click()}>
       <Paperclip className="h-3.5 w-3.5" />Attach documents

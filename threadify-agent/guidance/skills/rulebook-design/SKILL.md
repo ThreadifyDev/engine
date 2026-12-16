@@ -72,9 +72,10 @@ export default rulebook(
     imports: ["identity_checks"],
     // Optional: max active thread lifetime (100ms–7d); auto-closes with timeout violation
     maxDuration: "24h",
-    // Optional: restrict allowed steps and filter noisy chatter (always use threadify.* enums)
+    // Optional: omit `steps` unless restricting allowed steps or ignoring noisy chatter
+    // (never emit `steps: { allow: threadify.ALL }` alone — allowing all steps is the default)
     steps: {
-      allow: threadify.DECLARED, // or threadify.ALL or ["take_payment", "mcp:stripe:*"]
+      allow: threadify.DECLARED, // or ["take_payment", "mcp:stripe:*"] (always use threadify.* enums)
       ignore: ["llm.*", "debug.*"],
       onUnknown: threadify.DENY, // or threadify.IGNORE
     },
@@ -98,12 +99,16 @@ export default rulebook(
   for "did it do the right things" and `$thread.cancelled` for "did it clean up"
   (e.g. payment taken, no refund). Names in `on` starting with `$` are always
   events, never steps.
-- **Step scope & `threadify.*` enums**: Use `RulebookOptions.steps` and the frozen
-  `threadify` enum namespace (never raw strings like `"declared"`, `"deny"`, or
-  `"strict"`, which are rejected): `allow` accepts `threadify.ALL`,
-  `threadify.DECLARED` (auto-derived from all `on`, `before`, and `after.step`
-  patterns across this rulebook and its `imports`, excluding bare `"*"` catch-all
-  guards), or a list of exact/glob patterns; `ignore` drops noisy steps at ingest
+- **Step scope & `threadify.*` enums**: Only include `RulebookOptions.steps`
+  when actually restricting allowed steps or ignoring noisy steps — omit `steps`
+  completely when all steps are allowed (do **not** emit redundant
+  `steps: { allow: threadify.ALL }`, because `threadify.ALL` is already the
+  default). Always use the frozen `threadify` enum namespace (never raw strings
+  like `"declared"`, `"deny"`, or `"strict"`, which are rejected): `allow`
+  accepts `threadify.DECLARED` (auto-derived from all `on`, `before`, and
+  `after.step` patterns across this rulebook and its `imports`, excluding bare
+  `"*"` catch-all guards), a list of exact/glob patterns, or `threadify.ALL`
+  (only needed when paired with `ignore`); `ignore` drops noisy steps at ingest
   into the thread's capped `omittedSteps` counter map (max 32 keys + `"_other"`);
   `onUnknown` accepts `threadify.DENY` (denies `can()` with `"$steps.allow"` and
   rejects direct recording with `code: "step_not_allowed"`, logging a coalesced

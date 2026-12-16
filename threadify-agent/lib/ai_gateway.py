@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import ssl
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,17 +20,60 @@ class GatewaySettings:
     api_key: str = field(default="", repr=False)
     tls: ssl.SSLContext = field(default_factory=ssl.create_default_context, repr=False)
     installation_id: str = field(default="", repr=False)
+    cli_model: str = ""
+    auth: str = "custom"
+
+
+_CACHE_LOCK = threading.Lock()
+_SETTINGS_CACHE: dict[str, tuple[tuple[int, int, int], GatewaySettings]] = {}
+
+
+def _stat_signature(resolved: Path) -> tuple[int, int, int] | None:
+    try:
+        st = resolved.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
 def load_gateway(path: str | Path) -> GatewaySettings:
-    settings = hook("gateway", path=str(Path(path).expanduser().resolve()))
+    resolved = Path(path).expanduser().resolve()
+    sig = _stat_signature(resolved)
+    settings = hook("gateway", path=str(resolved))
     try:
         tls = ssl.create_default_context(cafile=settings.pop("ca_file", None))
         if "cert_file" in settings:
             tls.load_cert_chain(settings.pop("cert_file"), settings.pop("key_file"), password="")
     except (OSError, ssl.SSLError):
         raise ValueError("ai.gateway.tls certificate files are unreadable or invalid") from None
-    return GatewaySettings(tls=tls, **settings)
+    result = GatewaySettings(tls=tls, **settings)
+    if sig is not None:
+        with _CACHE_LOCK:
+            _SETTINGS_CACHE[str(resolved)] = (sig, result)
+    return result
+
+
+def active_gateway_settings() -> GatewaySettings | None:
+    """Return cached GatewaySettings for THREADIFY_CONFIG_PATH, or None if unconfigured/unavailable."""
+    raw_path = os.environ.get("THREADIFY_CONFIG_PATH")
+    if raw_path is None or not raw_path.strip():
+        return None
+    try:
+        resolved = Path(raw_path).expanduser().resolve()
+    except OSError:
+        return None
+    sig = _stat_signature(resolved)
+    if sig is None:
+        return None
+    key = str(resolved)
+    with _CACHE_LOCK:
+        cached = _SETTINGS_CACHE.get(key)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
+    try:
+        return load_gateway(resolved)
+    except (OSError, ValueError):
+        return None
 
 
 class GatewayLifecycle(LiteLLMLifecycle):

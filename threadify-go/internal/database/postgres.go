@@ -66,16 +66,6 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		}
 	}()
 	schema := `
-	CREATE TABLE IF NOT EXISTS agent_process_designs (
-		id UUID PRIMARY KEY,
-		company_id TEXT NOT NULL,
-		user_id TEXT NOT NULL,
-		body JSONB NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-	);
-	CREATE INDEX IF NOT EXISTS agent_process_designs_owner
-		ON agent_process_designs(company_id,user_id,updated_at DESC);
-
 	-- Contract -> rulebook rename (Dec 2026). Renames tables, columns,
 	-- constraints, indexes and sequences still carrying the old name, then
 	-- rewrites stored permission strings. Idempotent:
@@ -1057,6 +1047,9 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 
 	-- Browser steps are declared in code; dashboard input mappings were removed.
 	DROP TABLE IF EXISTS browser_action_mappings_state;
+
+	-- Process onboarding is purely agentic/local via the CLI; the Engine does not store process drafts or documents.
+	DROP TABLE IF EXISTS agent_process_designs;
 
 	-- ========================================
 	-- WEB API TABLES

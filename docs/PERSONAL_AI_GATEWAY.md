@@ -5,15 +5,19 @@ Completions, streaming and function tools**. An OpenAI account is not required.
 
 ## Enable the agent
 
-Configure a model below, then start the Engine with:
+Start the bundled agent with your licensed Engine.
 
 ```sh
 threadify serve --config ./config.yaml --with-agent
 ```
 
-The agent is bundled with the Engine. The first local start downloads and verifies
-its matching runtime; later starts reuse the cache. No separate agent service or
-service credential is needed.
+With no gateway configured, the bundled agent uses your Engine license and the
+`threadify-agent` default from Registry. The shared catalog currently selects
+`deepseek/deepseek-flash`. Hosted requests use prepaid AI credits. To choose another
+hosted model, set the model ID in **Settings → AI** or `THREADIFY_AI_GATEWAY_MODEL`.
+Saved workspace settings take precedence over deployment defaults.
+
+The first local start downloads and verifies the agent runtime. Later starts reuse the cache.
 
 For Docker, append `serve --with-agent` after the image name and keep `/data` on a
 persistent volume. Runtime files are cached at `/data/agent`.
@@ -139,7 +143,7 @@ container; use a reachable hostname for services elsewhere.
 
 - `base_url` includes the API prefix, usually `/v1`, without `/chat/completions`.
 - `model` is the gateway's exact model ID, including any namespace.
-- `auth: custom` is the default. Personal gateways do not receive your Threadify license.
+- A personal `base_url` uses `auth: custom` by default. Personal gateways do not receive your Threadify license.
 - With no `api_key_env`, no bearer header is sent. With it, the variable must be nonempty.
 - YAML settings override legacy model environment settings when `THREADIFY_CONFIG_PATH` is set.
 - Invalid configuration fails without switching providers. Redirects and environment HTTP proxies are disabled.

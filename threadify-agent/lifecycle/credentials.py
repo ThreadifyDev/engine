@@ -14,7 +14,10 @@ class ThreadifyCredentialProvider(CredentialProvider):
             return None
         if not set(request.scopes).issubset({allowed}):
             return None
-        return request.principal.credentials.get("threadify_bearer")
+        return (
+            request.principal.credentials.get("threadify_bearer")
+            or request.principal.credentials.get("threadify_api_key")
+        )
 
 
 @lifecycle.credential_provider

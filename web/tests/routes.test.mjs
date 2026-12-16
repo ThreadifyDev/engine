@@ -25,8 +25,6 @@ test('agent is available on every signed-in page and hidden on public routes', (
 
 test('deep links preserve thread, rulebook version and decoded entity identifiers', () => {
   for (const [url, expected, params] of [
-    ['/u/processes', '/u/processes', {}],
-    ['/u/processes/process-123', '/u/processes/:designID', {designID: 'process-123'}],
     ['/u/threads/thread-123?tab=history', '/u/threads/:id', {id: 'thread-123'}],
     ['/u/rulebooks/order-flow', '/u/rulebooks/:id', {id: 'order-flow'}],
     ['/u/rulebooks/order-flow/versions/2', '/u/rulebooks/:id/versions/:version', {id: 'order-flow', version: '2'}],
@@ -49,6 +47,8 @@ test('deep links preserve thread, rulebook version and decoded entity identifier
     assert.deepEqual(match.params, params);
   }
   assert.equal(matchRoutes(pages, '/u/unknown'), null);
+  assert.equal(matchRoutes(pages, '/u/processes'), null);
+  assert.equal(matchRoutes(pages, '/u/processes/process-123'), null);
   assert.equal(matchRoutes(pages, '/u/api-keys'), null);
   assert.equal(matchRoutes(pages, '/u/profile-views/Customer%20Accounts'), null);
 });

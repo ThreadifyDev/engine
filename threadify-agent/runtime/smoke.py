@@ -1,4 +1,4 @@
-"""Check the packaged agent runtime and SDK in the isolated interpreter."""
+"""Check the packaged agent runtime in the isolated interpreter."""
 import asyncio
 import importlib
 import os
@@ -18,16 +18,16 @@ def check_native_tool(artifact):
     server -= {"list_skills", "load_skill", "load_skill_resource"}
     folder = artifact / "source/tools"
     units = {path.stem for path in folder.glob("*.unit")}
-    if server != units or len(units) != 16:
-        raise AssertionError(f"Expected all 16 server tools in Go, got {units} for {server}")
-    browser = {t.__name__ for t in tools if getattr(t, "__harnest_client_tool__", False)}
-    if len(browser) != 7 or {p.stem for p in folder.glob("*.py")} != browser:
-        raise AssertionError("Only browser tool declarations may use Python")
+    if server != units or len(units) != 10:
+        raise AssertionError(f"Expected all 10 server tools in Go, got {units} for {server}")
+    client_tools = {t.__name__ for t in tools if getattr(t, "__harnest_client_tool__", False)}
+    if len(client_tools) != 14 or {p.stem for p in folder.glob("*.py")} != client_tools:
+        raise AssertionError("Only client tool declarations may use Python")
     reference = next(tool for tool in tools if tool.__name__ == "get_developer_reference")
     result = asyncio.run(reference(kind="unknown", topic="api"))
     if result.get("status") != "invalid_reference" or result["valid"]["cli"] != ["commands"]:
         raise AssertionError("Unexpected native reference tool result")
-    print("All 16 server units loaded and offline Go lookup passed")
+    print("All 10 server units loaded and offline Go lookup passed")
 
 
 async def check_guidance(artifact, application):
@@ -49,9 +49,9 @@ async def check_guidance(artifact, application):
         catalog = await context.skills.list()
         skill = await context.skills.load("rulebook-design")
         reference = await context.skills.load_resource("rulebook-design", "references/wait-for.md")
-        if len(catalog.items) != 6 or not skill.instructions or not reference.content:
+        if len(catalog.items) != 7 or not skill.instructions or not reference.content:
             raise AssertionError("Incomplete embedded skill catalog")
-    print("Embedded instructions, six skills and offline reference loading passed")
+    print("Embedded instructions, seven skills and offline reference loading passed")
 
 
 def main():
@@ -60,19 +60,10 @@ def main():
     for module in (
         "ssl", "harnest.runtime", "google.adk", "uvicorn", "httpx", "yaml",
         "openai", "pydantic_core", "cryptography.hazmat.bindings._rust",
-        "grpc", "threadify._generated.sdk_pb2",
     ):
         importlib.import_module(module)
 
-    from threadify import step
-
-    @step("runtime_check", trigger_only=True)
-    async def runtime_check(ctx):
-        raise AssertionError("Registration ran the trigger-only callback")
-
-    if runtime_check.name != "runtime_check" or not runtime_check.trigger_only:
-        raise AssertionError("Unexpected SDK step definition")
-    print("Agent runtime imports and trigger-only step registration passed")
+    print("Agent runtime imports passed")
     if len(sys.argv) > 2:
         check_native_tool(Path(sys.argv[2]))
 

@@ -105,8 +105,8 @@ func TestEmbeddedAgentIsProductionArtifact(t *testing.T) {
 	}
 	sum := sha256.Sum256(program)
 	units, err := filepath.Glob(filepath.Join(dir, "source/tools/*.unit"))
-	if err != nil || len(units) != 16 {
-		t.Fatalf("expected 16 server tools, found %d: %v", len(units), err)
+	if err != nil || len(units) != 10 {
+		t.Fatalf("expected 10 server tools, found %d: %v", len(units), err)
 	}
 	for _, file := range units {
 		raw, err := os.ReadFile(file)

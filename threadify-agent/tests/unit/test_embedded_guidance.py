@@ -27,7 +27,7 @@ def test_embedded_guidance_matches_authoring_files(application):
     async def compare():
         with invocation(application):
             catalog = await context.skills.list()
-            assert len(catalog.items) == 6
+            assert len(catalog.items) == 7
             assert all(item.source == "threadify" for item in catalog.items)
             assert tuple(item.descriptor for item in catalog.items) == authored.descriptors
             references = 0
@@ -43,7 +43,7 @@ def test_embedded_guidance_matches_authoring_files(application):
                     assert resource.content == path.read_text(encoding="utf-8")
                     assert resource.version == descriptor.version
                     references += 1
-            assert references == 7
+            assert references == 8
 
     asyncio.run(compare())
 
@@ -55,6 +55,11 @@ def test_search_pagination_and_resource_isolation(application):
             second = await context.skills.list(source="threadify", cursor=first.next_cursors["threadify"], limit=2)
             assert first.items + second.items == (await context.skills.list(limit=4)).items
             assert (await context.skills.list(query="onboarding", limit=1)).items[0].descriptor.id == "process-design"
+            otel_matches = await context.skills.list(query="opentelemetry")
+            assert any(item.descriptor.id == "otel-guidance" for item in otel_matches.items)
+            otel_attrs = await context.skills.load_resource("otel-guidance", "references/attributes.md")
+            assert "threadify.step_name" in otel_attrs.content
+            assert "threadify.run.complete" in otel_attrs.content
             with pytest.raises(SkillValidationError):
                 await context.skills.list(source="threadify", cursor="invalid")
             with pytest.raises(SkillNotFoundError):
@@ -67,3 +72,28 @@ def test_search_pagination_and_resource_isolation(application):
                     await context.skills.load_resource("rulebook-design", path)
 
     asyncio.run(check())
+
+
+def test_process_skill_selected_only_for_requested_turn(application, agent):
+    from types import SimpleNamespace
+    from google.genai import types
+
+    async def instructions(task):
+        parts = []
+        callback = SimpleNamespace(
+            user_content=types.Content(role="user", parts=[types.Part(text=task)]),
+            state=SimpleNamespace(to_dict=lambda: {}),
+        )
+        await agent.before_model_callback(callback, SimpleNamespace(append_instructions=parts.extend))
+        return "".join(parts)
+
+    async def scenario():
+        with invocation(application):
+            skill = await context.skills.load("process-design")
+            assert skill.instructions in await instructions("$process-design")
+            assert skill.instructions not in await instructions("What is a thread?")
+            standalone = await instructions("$rulebook-design Check a single rule")
+            assert "Skill rulebook-design " in standalone
+            assert skill.instructions not in standalone
+
+    asyncio.run(scenario())

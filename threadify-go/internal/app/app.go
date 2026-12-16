@@ -39,7 +39,6 @@ import (
 	"github.com/threadify/engine/internal/handlers"
 	"github.com/threadify/engine/internal/middleware"
 	"github.com/threadify/engine/internal/perf"
-	"github.com/threadify/engine/internal/processdesign"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/retention"
@@ -768,13 +767,13 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	r.GET("/health", healthHandler(inf))
 	r.GET("/.well-known/threadify-keys.json", publicKeysHandler(repos.signingKeys))
 	r.Any("/api/harnest/*path",
-		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
+		middleware.AuthMiddleware(svcs.auth, middleware.AuthDual),
 		managementPermission(svcs.rbacLoader, "agent.use"),
 		middleware.CreditUsageMiddleware(svcs.plan, logger),
 		gin.WrapH(agent),
 	)
 	r.GET("/v1/agent/identity",
-		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
+		middleware.AuthMiddleware(svcs.auth, middleware.AuthDual),
 		managementPermission(svcs.rbacLoader, "agent.use"),
 		agentIdentity(svcs.rbacLoader),
 	)
@@ -840,13 +839,6 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Authenticated v1.
 	v1 := r.Group("/v1")
 	v1.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
-	processHandler := &processdesign.Handler{
-		Store:       &processdesign.PGStore{Pool: inf.db.Pool},
-		Writer:      &processdesign.EngineWriter{Pool: inf.db.Pool, Rulebooks: svcs.rulebookAPI, Jobs: svcs.job, Profiles: svcs.profileCode, Webhooks: svcs.webhook},
-		Permissions: svcs.rbacLoader,
-	}
-	processHandler.Register(v1.Group("/process-designs", middleware.RulebookRBACMiddleware(svcs.rbacLoader, "agent.use")),
-		middleware.CreditUsageMiddleware(svcs.plan, logger))
 	mountRulebookRoutes(v1, hdlrs, svcs.rbacLoader, svcs.plan, logger)
 	mountManagementRoutes(v1, mgmt, inf, svcs.rbacLoader)
 	mountTeamRoutes(v1, inf, svcs, repos.metrics, svcs.rbacLoader)

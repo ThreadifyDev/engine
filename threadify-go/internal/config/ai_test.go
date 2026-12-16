@@ -106,3 +106,72 @@ func TestPortEnvOverridesDefaultServerPort(t *testing.T) {
 		t.Fatalf("server.port = %d, want 3000 from PORT env", cfg.Server.Port)
 	}
 }
+
+func TestAIGatewayCLIModelYAMLAndEnv(t *testing.T) {
+	t.Run("yaml literal cli_model", func(t *testing.T) {
+		cfg, err := runtimeConfig(t, `ai:
+  gateway:
+    base_url: https://gateway.test/v1
+    model: org/web-model
+    cli_model: org/cli-model
+`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.AI == nil || cfg.AI.Gateway.CLIModel != "org/cli-model" {
+			t.Fatalf("expected cli_model org/cli-model, got %+v", cfg.AI)
+		}
+	})
+
+	t.Run("yaml $VAR:default expansion", func(t *testing.T) {
+		cfg, err := runtimeConfig(t, `ai:
+  gateway:
+    base_url: https://gateway.test/v1
+    model: org/web-model
+    cli_model: $CUSTOM_CLI_MODEL:org/default-cli
+`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.AI.Gateway.CLIModel != "org/default-cli" {
+			t.Fatalf("expected default cli_model org/default-cli, got %q", cfg.AI.Gateway.CLIModel)
+		}
+
+		t.Setenv("CUSTOM_CLI_MODEL", "org/expanded-cli")
+		cfg2, err := runtimeConfig(t, `ai:
+  gateway:
+    base_url: https://gateway.test/v1
+    model: org/web-model
+    cli_model: $CUSTOM_CLI_MODEL:org/default-cli
+`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg2.AI.Gateway.CLIModel != "org/expanded-cli" {
+			t.Fatalf("expected expanded cli_model org/expanded-cli, got %q", cfg2.AI.Gateway.CLIModel)
+		}
+	})
+
+	t.Run("THREADIFY_AI_GATEWAY_CLI_MODEL fallback with and without ai block", func(t *testing.T) {
+		t.Setenv("THREADIFY_AI_GATEWAY_CLI_MODEL", "org/env-cli-model")
+		cfg, err := runtimeConfig(t, `ai:
+  gateway:
+    base_url: https://gateway.test/v1
+    model: org/web-model
+`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.AI == nil || cfg.AI.Gateway.CLIModel != "org/env-cli-model" {
+			t.Fatalf("expected fallback cli_model org/env-cli-model, got %+v", cfg.AI)
+		}
+
+		envOnly, err := runtimeConfig(t, `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if envOnly.AI == nil || envOnly.AI.Gateway.CLIModel != "org/env-cli-model" {
+			t.Fatalf("expected env-only AI config with cli_model, got %+v", envOnly.AI)
+		}
+	})
+}

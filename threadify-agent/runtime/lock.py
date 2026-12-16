@@ -24,7 +24,6 @@ def main():
             # Existing versions stay pinned; universal resolution adds conditional dependencies.
             subprocess.run([
                 "uv", "pip", "compile", str(requirements), "--universal",
-                "--find-links", str(ROOT / "runtime/sdk"),
                 "--python-version", "3.12", "--generate-hashes", "--no-header",
                 "--no-annotate", "--output-file", str(output),
             ], check=True)

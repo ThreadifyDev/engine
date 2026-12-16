@@ -38,6 +38,7 @@ type GatewayConfig struct {
 	Auth           string // "custom" or "threadify_license"
 	BaseURL        string
 	Model          string
+	CLIModel       string
 	APIKey         string
 	APIKeyEnv      string
 	LicenseKey     string

@@ -14,8 +14,7 @@ import (
 )
 
 const (
-	defaultMetricsPort     = 8082
-	defaultCloudAgentModel = "threadify-agent"
+	defaultMetricsPort = 8082
 
 	// Starter-safe JetStream per-stream ceilings: 7*8 + 32 + 16 = 104 MiB, leaving 21 MiB within a 125 MiB store.
 	DefaultArchivalMaxBytes      int64 = 8 << 20
@@ -124,6 +123,33 @@ func finalizeRuntimeFields(cfg *Config) {
 	if cfg.Archiver.MetricsPort == 0 {
 		cfg.Archiver.MetricsPort = defaultMetricsPort
 	}
+	applyNotificationSystemDefaults(cfg)
+}
+
+func applyNotificationSystemDefaults(cfg *Config) {
+	if len(cfg.NotificationSystem.Scopes) == 0 && cfg.NotificationSystem.DefaultScope == "" {
+		cfg.NotificationSystem = defaultNotificationSystemConfig()
+	}
+}
+
+func defaultNotificationSystemConfig() NotificationSystemConfig {
+	return NotificationSystemConfig{
+		DefaultScope: "participant",
+		Scopes: map[string]ScopeConfig{
+			"owner": {
+				Description: "Full access to all notifications",
+				Permissions: []string{"all_violations", "all_completions", "thread_lifecycle"},
+			},
+			"participant": {
+				Description: "Normal access for active parties",
+				Permissions: []string{"own_step_violations", "critical_violations", "completions", "thread_lifecycle"},
+			},
+			"observer": {
+				Description: "Read-only access for monitoring",
+				Permissions: []string{"completions", "thread_lifecycle"},
+			},
+		},
+	}
 }
 
 // expandEnv expands environment variables in the format "$VAR:default"
@@ -151,6 +177,8 @@ func setRuntimeDefaults(v *viper.Viper) {
 	// Explicit names make environment-only limits work even when a caller omits AutomaticEnv or a key replacer.
 	// Each binding has a static key/name pair, so MustBindEnv cannot receive its invalid zero-argument form.
 	for _, binding := range [][2]string{
+		{"server.host", "SERVER_HOST"},
+		{"server.port", "SERVER_PORT"},
 		{"nats.mode", "NATS_MODE"},
 		{"nats.url", "NATS_URL"},
 		{"nats.store_dir", "NATS_STORE_DIR"},
@@ -170,9 +198,25 @@ func setRuntimeDefaults(v *viper.Viper) {
 	} {
 		v.MustBindEnv(binding[0], binding[1])
 	}
+	v.SetDefault("server.host", "0.0.0.0")
+	v.SetDefault("server.port", 8081)
 	v.SetDefault("server.public_url", "$THREADIFY_PUBLIC_URL:")
+	v.SetDefault("server.browser_origin", "$THREADIFY_BROWSER_ORIGIN:")
 	v.SetDefault("runtime_mode", "combined")
+	v.SetDefault("logging.level", "info")
+	v.SetDefault("cache.rulebook_ttl_ms", 18000000)
 	v.SetDefault("rules.profile_decisions", ProfileDecisionsModeObserve)
+	v.SetDefault("websocket.handshake_timeout_seconds", 10)
+	v.SetDefault("websocket.read_buffer_size", 1024)
+	v.SetDefault("websocket.write_buffer_size", 1024)
+	v.SetDefault("websocket.max_in_flight_max", 100)
+	v.SetDefault("websocket.max_in_flight_default", 10)
+	v.SetDefault("websocket.read_deadline_seconds", 60)
+	v.SetDefault("timeouts.default_operation_seconds", 30)
+	v.SetDefault("timeouts.validation_seconds", 60)
+	v.SetDefault("timeouts.database_query_seconds", 10)
+	v.SetDefault("timeouts.nats_publish_seconds", 5)
+	v.SetDefault("timeouts.archival_operation_seconds", 30)
 	v.SetDefault("nats.mode", "embedded")
 	v.SetDefault("nats.store_dir", "data/jetstream")
 	v.SetDefault("nats.max_memory_bytes", int64(64<<20))
@@ -197,6 +241,10 @@ func setRuntimeDefaults(v *viper.Viper) {
 	v.SetDefault("postgres.max_connections", 40)
 	v.SetDefault("postgres.max_idle_connections", 10)
 	v.SetDefault("archiver.enabled", true)
+	v.SetDefault("archiver.retry.max_attempts", 6)
+	v.SetDefault("archiver.retry.initial_backoff_ms", 1000)
+	v.SetDefault("archiver.retry.max_backoff_ms", 16000)
+	v.SetDefault("archiver.streams.consumer_group", "archiver-group")
 	v.SetDefault("archiver.streams.batch_size", 100)
 	v.SetDefault("archiver.streams.block_timeout_ms", 1000)
 	v.SetDefault("archiver.streams.step_state_flush_interval_ms", 1000)
@@ -296,7 +344,7 @@ func applyLicenseSettings(cfg *Config) error {
 }
 
 var aiGatewayEnvNames = []string{
-	"THREADIFY_AI_GATEWAY_URL", "THREADIFY_AI_GATEWAY_MODEL",
+	"THREADIFY_AI_GATEWAY_URL", "THREADIFY_AI_GATEWAY_MODEL", "THREADIFY_AI_GATEWAY_CLI_MODEL",
 	"THREADIFY_AI_GATEWAY_AUTH", "THREADIFY_AI_GATEWAY_API_KEY_ENV",
 	"THREADIFY_AI_GATEWAY_CA_FILE", "THREADIFY_AI_GATEWAY_CERT_FILE", "THREADIFY_AI_GATEWAY_KEY_FILE",
 }
@@ -342,6 +390,7 @@ func expandAIGatewayFields(ai *AIConfig) {
 	}{
 		{&gw.BaseURL, "THREADIFY_AI_GATEWAY_URL"},
 		{&gw.Model, "THREADIFY_AI_GATEWAY_MODEL"},
+		{&gw.CLIModel, "THREADIFY_AI_GATEWAY_CLI_MODEL"},
 		{&gw.Auth, "THREADIFY_AI_GATEWAY_AUTH"},
 		{&gw.APIKeyEnv, "THREADIFY_AI_GATEWAY_API_KEY_ENV"},
 		{&gw.TLS.CAFile, "THREADIFY_AI_GATEWAY_CA_FILE"},
@@ -362,7 +411,7 @@ func applyAIGatewayDefaults(cfg *Config) {
 			cfg.AI.Gateway.BaseURL = registry.AIGatewayURL(cfg.Registry.URL)
 		}
 		if cfg.AI.Gateway.Model == "" {
-			cfg.AI.Gateway.Model = defaultCloudAgentModel
+			cfg.AI.Gateway.Model = registry.DefaultAgentModel
 		}
 	}
 	if cfg.AI.Gateway.BaseURL != "" && cfg.AI.Gateway.Auth == "" {

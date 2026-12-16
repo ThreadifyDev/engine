@@ -21,8 +21,7 @@ PLATFORMS = {
 SERVER_TOOLS = {
     "get_developer_reference", "search_threads", "get_oldest_thread", "get_thread",
     "get_rulebook_violations", "get_rulebook", "list_rulebooks", "get_entity_profile",
-    "list_entity_profile_types", "list_entity_profiles", "analyze_process", "generate_process_resources",
-    "create_process_design", "get_process_design", "list_process_designs", "revise_process_design",
+    "list_entity_profile_types", "list_entity_profiles",
 }
 INSTRUCTION_FILE = "source/instructions.md"
 INSTRUCTION_PLACEHOLDER = b"Threadify supplies the agent instructions at startup."
@@ -34,6 +33,8 @@ PYTHON_BINDINGS = {
     "source/tools/get_page_context.py",
     "source/tools/get_engine_settings.py", "source/tools/ask_question.py", "source/tools/open_rulebook_draft.py",
     "source/tools/get_chat_drafts.py", "source/tools/navigate_ui.py", "source/tools/preview_draft.py",
+    "source/tools/propose_rulebook.py", "source/tools/read_pdf.py", "source/tools/repo_list_files.py", "source/tools/repo_read_file.py",
+    "source/tools/repo_search.py", "source/tools/test_rulebook_draft.py",
 }
 RELEASE_WORKFLOW = ".github/workflows/engine-release.yml"
 # Include the compiler revision, tool versions, smoke tests and packaging steps.

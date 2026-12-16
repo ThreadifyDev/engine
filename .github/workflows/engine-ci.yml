@@ -197,7 +197,6 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             threadify-agent/harnest-runtime.lock
-            threadify-agent/runtime/sdk/*.whl
             threadify-agent/runtime/vendor/*.whl
       - name: Build pinned agent compiler
         run: |

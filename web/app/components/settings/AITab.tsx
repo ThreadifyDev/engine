@@ -138,13 +138,18 @@ export function AITab() {
     return () => { mounted = false; };
   }, []);
 
+  const isCloudGateway = settings?.auth === 'threadify_license';
+  // A model change keeps the existing license. A different URL always starts in custom mode.
+  const usesThreadifyGateway = isCloudGateway && baseURL.trim() === settings.base_url.trim();
+
   function buildPayload(): AISettingsUpdate {
     const payload: AISettingsUpdate = {
       enabled,
-      auth: 'custom',
+      auth: usesThreadifyGateway ? 'threadify_license' : 'custom',
       base_url: baseURL.trim(),
       model: model.trim(),
     };
+    if (usesThreadifyGateway) return payload;
     if (clearAPIKey) payload.clear_api_key = true;
     else if (apiKey.trim()) payload.api_key = apiKey.trim();
 
@@ -228,11 +233,8 @@ export function AITab() {
     }
   }
 
-  const isCloudDefaultActive = settings?.source === 'config' && settings.auth === 'threadify_license';
-  // Credentials only apply to a custom gateway, including when the URL is being changed to one.
-  const usesThreadifyGateway = isCloudDefaultActive && baseURL.trim() === (settings?.base_url ?? '').trim();
   const hasCloudDefault = settings?.config_default.configured && settings.config_default.auth === 'threadify_license';
-  const sourceBadge = isCloudDefaultActive
+  const sourceBadge = isCloudGateway
     ? { label: 'Threadify Cloud gateway', cls: 'bg-emerald-200 text-ink ring-2 ring-ink' }
     : settings?.source === 'ui'
       ? { label: 'Custom gateway (saved)', cls: 'bg-stone-100 text-stone-800 ring-1 ring-stone-200' }
@@ -307,7 +309,7 @@ export function AITab() {
               </div>
             )}
 
-            {isCloudDefaultActive && (
+            {usesThreadifyGateway && (
               <Alert type="info" message={
                 <>
                   <p className="font-semibold">Using Threadify Cloud gateway</p>
@@ -367,7 +369,9 @@ export function AITab() {
                     className="w-full rounded-lg border-2 border-ink px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                   />
                   <p className="mt-1 text-xs text-stone-500">
-                    Exact model identifier served by your gateway (must support function calling).
+                    {usesThreadifyGateway
+                      ? <>Use <code>threadify-agent</code> for the Registry default or enter a hosted model ID. Credit rates vary by model.</>
+                      : 'Enter the exact ID of a model that supports function calling.'}
                   </p>
                 </div>
               </div>

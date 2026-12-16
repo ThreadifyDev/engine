@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
@@ -17,7 +18,6 @@ import (
 // deliberately separate from the model-visible tool registry.
 var scopes = map[string]string{
 	"threadify-graphql":    "graphql:query",
-	"threadify-process":    "process:design",
 	"threadify-management": "rulebooks:read",
 }
 
@@ -38,31 +38,11 @@ func hook(in object) (any, error) {
 	case "instructions", "skill_catalog", "skill_document", "skill_resource":
 		return readGuidance(in)
 	case "authenticate":
-		return authenticate(str(in["authorization"]))
+		return authenticate(str(in["authorization"]), str(in["api_key"]))
 	case "gateway":
 		return gateway(str(in["path"]))
 	case "scopes":
 		return scopes, nil
-	case "integrations":
-		origin, err := engineOrigin(env("THREADIFY_ENGINE_URL", defaultEngine))
-		if err != nil {
-			return nil, err
-		}
-		e := &engine{
-			ctx:      context.Background(),
-			settings: connection{Authorization: str(in["authorization"]), Engine: origin},
-		}
-		result, err := e.get("/v1/connectors/fused/openapi")
-		if err != nil {
-			return object{"available": false, "reason": err.Error()}, nil
-		}
-		if size(encoded(result)) > 60000 {
-			return object{
-				"available": false,
-				"reason":    "Connected operation schema is too large for this task. Ask the user to identify the required operation and provide its schema.",
-			}, nil
-		}
-		return object{"available": true, "reference": result}, nil
 	}
 	return nil, errors.New("Unknown lifecycle operation")
 }
@@ -76,17 +56,51 @@ func env(k, def string) string {
 	return def
 }
 
-func authenticate(header string) (object, error) {
-	parts := strings.Fields(header)
-	if len(header) > 8192 || len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") || strings.IndexFunc(header, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
+func authenticate(authorization, apiKey string) (object, error) {
+	if authorization != "" && apiKey != "" {
+		return nil, nil
+	}
+	if authorization != "" {
+		return authenticateBearer(authorization)
+	}
+	if apiKey != "" {
+		return authenticateAPIKey(apiKey)
+	}
+	return nil, nil
+}
+
+func isInvalidAuthHeaderRune(r rune) bool {
+	return r < 32 || r == 127
+}
+
+func isInvalidAPIKeyRune(r rune) bool {
+	return r <= 32 || r == 127 || unicode.IsSpace(r) || unicode.IsControl(r)
+}
+
+func authenticateBearer(authorization string) (object, error) {
+	parts := strings.Fields(authorization)
+	if len(authorization) > 8192 || len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") || strings.IndexFunc(authorization, isInvalidAuthHeaderRune) >= 0 {
 		return nil, nil
 	}
 	switch env("THREADIFY_AUTH_MODE", "engine") {
 	case "jwks":
 		return authenticateJWT(parts[1])
 	case "engine":
-		return engineIdentity(header)
+		return engineIdentity(authorization, false)
+	default:
+		return nil, errors.New("THREADIFY_AUTH_MODE must be engine or jwks")
+	}
+}
 
+func authenticateAPIKey(apiKey string) (object, error) {
+	if len(apiKey) > 8192 || strings.IndexFunc(apiKey, isInvalidAPIKeyRune) >= 0 {
+		return nil, nil
+	}
+	switch env("THREADIFY_AUTH_MODE", "engine") {
+	case "engine":
+		return engineIdentity(apiKey, true)
+	case "jwks":
+		return nil, nil
 	default:
 		return nil, errors.New("THREADIFY_AUTH_MODE must be engine or jwks")
 	}
@@ -153,12 +167,12 @@ func publicIdentity(c jwt.MapClaims) (object, error) {
 	return object{"user_id": user, "claims": claims}, nil
 }
 
-func engineIdentity(header string) (object, error) {
+func engineIdentity(credential string, viaAPIKey bool) (object, error) {
 	origin, err := engineOrigin(env("THREADIFY_ENGINE_URL", defaultEngine))
 	if err != nil {
 		return nil, nil
 	}
-	status, body, err := request(context.Background(), "GET", origin+"/v1/agent/identity", header, nil, 10*time.Second, 16384)
+	status, body, err := request(context.Background(), "GET", origin+"/v1/agent/identity", credential, nil, 10*time.Second, 16384)
 	var data object
 	if err != nil || status != 200 || decode(body, &data) != nil {
 		return nil, nil
@@ -167,7 +181,11 @@ func engineIdentity(header string) (object, error) {
 	if user == "" || company == "" {
 		return nil, nil
 	}
-	return object{"user_id": company + ":" + user, "claims": object{"threadify_user_id": user, "company_id": company}}, nil
+	claims := object{"threadify_user_id": user, "company_id": company}
+	if viaAPIKey || trim(data["client_surface"]) == "cli" {
+		claims["client_surface"] = "cli"
+	}
+	return object{"user_id": company + ":" + user, "claims": claims}, nil
 }
 
 func signingKey(endpoint string) jwt.Keyfunc {

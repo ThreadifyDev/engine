@@ -12,10 +12,12 @@ import (
 	"sync"
 	"time"
 
+	sharedauth "threadify-go/shared/auth"
+	"threadify-go/shared/registry"
+
 	"github.com/threadify/engine/internal/agentbundle"
 	"github.com/threadify/engine/internal/config"
 	"go.uber.org/zap"
-	sharedauth "threadify-go/shared/auth"
 )
 
 // agentStatus is the public capability rulebook; it contains no connection secrets.
@@ -307,32 +309,49 @@ func (a *App) StartAgent(ctx context.Context, engineURL string) {
 	}
 }
 
+func hasExplicitGatewayConfig(ai *config.AIConfig) bool {
+	gw := ai.Gateway
+	return gw.Auth != "" || gw.BaseURL != "" || gw.APIKeyEnv != "" ||
+		gw.TLS.CAFile != "" || gw.TLS.CertFile != "" || gw.TLS.KeyFile != ""
+}
+
+// buildAIGatewayDefaults supplies the licensed bundled agent with a Registry route
+// before saved workspace settings are applied. Explicit custom gateways stay isolated.
 func buildAIGatewayDefaults(cfg *config.Config, installationID, agentMode string) sharedauth.AIGatewayDefaults {
-	defaults := sharedauth.AIGatewayDefaults{
-		Enabled:        true,
+	ai := cfg.AI
+	if ai == nil {
+		ai = &config.AIConfig{}
+	}
+	gw := ai.Gateway
+	license := cfg.Registry.EffectiveLicenseKey()
+	enabled := !isAIDisabled(cfg)
+	// Never infer license auth for a partial custom endpoint or certificate setup.
+	if agentMode == "local" && enabled && strings.TrimSpace(license) != "" && !hasExplicitGatewayConfig(ai) {
+		gw.Auth = "threadify_license"
+		gw.BaseURL = registry.AIGatewayURL(cfg.Registry.URL)
+		if gw.Model == "" {
+			gw.Model = registry.DefaultAgentModel
+		}
+	}
+	if gw.Auth == "" {
+		gw.Auth = "custom"
+	}
+	return sharedauth.AIGatewayDefaults{
+		Enabled:        enabled,
 		AgentMode:      agentMode,
 		ConfigPath:     cfg.ConfigPath,
-		Auth:           "custom",
+		Auth:           strings.TrimSpace(gw.Auth),
 		RegistryURL:    cfg.Registry.EffectiveURL(),
-		LicenseKey:     cfg.Registry.LicenseKey,
+		LicenseKey:     license,
 		InstallationID: installationID,
+		BaseURL:        gw.BaseURL,
+		Model:          gw.Model,
+		CLIModel:       gw.CLIModel,
+		APIKeyEnv:      gw.APIKeyEnv,
+		CAFile:         gw.TLS.CAFile,
+		CertFile:       gw.TLS.CertFile,
+		KeyFile:        gw.TLS.KeyFile,
 	}
-	if cfg.AI == nil {
-		return defaults
-	}
-	if cfg.AI.Enabled != nil {
-		defaults.Enabled = *cfg.AI.Enabled
-	}
-	if strings.TrimSpace(cfg.AI.Gateway.Auth) != "" {
-		defaults.Auth = strings.TrimSpace(cfg.AI.Gateway.Auth)
-	}
-	defaults.BaseURL = cfg.AI.Gateway.BaseURL
-	defaults.Model = cfg.AI.Gateway.Model
-	defaults.APIKeyEnv = cfg.AI.Gateway.APIKeyEnv
-	defaults.CAFile = cfg.AI.Gateway.TLS.CAFile
-	defaults.CertFile = cfg.AI.Gateway.TLS.CertFile
-	defaults.KeyFile = cfg.AI.Gateway.TLS.KeyFile
-	return defaults
 }
 
 func toBundleGateway(eff sharedauth.EffectiveAIGateway) *agentbundle.GatewayConfig {
@@ -341,6 +360,7 @@ func toBundleGateway(eff sharedauth.EffectiveAIGateway) *agentbundle.GatewayConf
 		Auth:           eff.Auth,
 		BaseURL:        eff.BaseURL,
 		Model:          eff.Model,
+		CLIModel:       eff.CLIModel,
 		APIKey:         eff.APIKey,
 		APIKeyEnv:      eff.APIKeyEnv,
 		LicenseKey:     eff.LicenseKey,

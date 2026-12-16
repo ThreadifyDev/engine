@@ -1,6 +1,5 @@
 import { matchPath } from 'react-router';
 import { pages } from '~/routes';
-import type { IntakeDraft } from '~/lib/process-design';
 import type { ChatCard } from './chat-cards';
 
 export type AgentContext = { title: string; path: string; detail?: string; resource?: Record<string, string | undefined> };
@@ -15,11 +14,10 @@ export type AgentMessage = {
   text: string;
   attachments?: { name: string; warnings: string[] }[];
   context?: AgentContext;
-  intake?: IntakeDraft;
   cards?: ChatCard[];
   phase?: 'working' | 'waiting' | 'continuing' | 'completed' | 'failed' | 'stopped';
   continuingFrom?: string;
-  tools?: { id: string; name: string; designId?: string; status: 'running' | 'completed' | 'failed' | 'stopped' | 'partial' }[];
+  tools?: { id: string; name: string; status: 'running' | 'completed' | 'failed' | 'stopped' }[];
 };
 
 export const previewTasks: { id: PreviewTask; title: string; description: string; prompt: string; requiredPermission: string }[] = [
@@ -37,7 +35,7 @@ export function getAgentContext(pathname: string, search: string): AgentContext 
     }));
     const title = typeof page.title === 'function' ? page.title(params) : page.title;
     const tab = new URLSearchParams(search).get('tab');
-    const detail = match.params.designID ? undefined : match.params.id
+    const detail = match.params.id
       ? `${match.params.id}${match.params.version ? ` · v${match.params.version}` : ''}`
       : pathname === '/u/settings' && tab ? ({ engine: 'Engine', team: 'Team', 'api-keys': 'API keys', 'service-accounts': 'Service accounts', company: 'Company', billing: 'Plan & AI credits' }[tab] ?? 'Settings tab')
       : pathname === '/u/connectors' && tab ? ({ opentelemetry: 'OpenTelemetry', browser: 'Browser', providers: 'Providers', webhooks: 'Webhooks' }[tab] ?? 'Connectors tab') : undefined;

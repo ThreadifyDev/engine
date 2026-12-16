@@ -71,7 +71,6 @@ func routeSources() []routeSource {
 		{relPath: "internal/app/management.go", fnName: "mountManagementRoutes", prefix: "/v1"},
 		{relPath: "internal/app/teams.go", fnName: "mountTeamRoutes", prefix: "/v1"},
 		{relPath: "internal/app/thread_management.go", fnName: "mountThreadManagementRoutes", prefix: "/v1"},
-		{relPath: "internal/processdesign/http.go", fnName: "Register", prefix: "/v1/process-designs"},
 	}
 }
 
@@ -270,9 +269,11 @@ func isPublicPath(path string) bool {
 }
 
 func isJWTOnlyPath(path string) bool {
-	return strings.HasPrefix(path, "/api/harnest/") ||
-		strings.HasPrefix(path, "/v1/agent/") ||
-		path == "/v1/threads/{id}/events"
+	switch path {
+	case "/v1/agent/draft-preview", "/v1/agent/attachments", "/v1/threads/{id}/events":
+		return true
+	}
+	return false
 }
 
 func buildSpec(routes []Route) *yaml.Node {
@@ -411,7 +412,6 @@ func tagForPath(path string) string {
 		{"/webhooks/", "Webhooks"},
 		{"/v1/connectors", "Connectors"},
 		{"/v1/fused", "Connectors"},
-		{"/v1/process-designs", "Process Designs"},
 		{"/v1/agent", "Agent"},
 		{"/api/harnest", "Agent"},
 		{"/v1/threads", "Threads"},

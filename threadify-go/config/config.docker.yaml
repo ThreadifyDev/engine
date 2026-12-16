@@ -1,51 +1,20 @@
+# Docker Compose Engine configuration with external NATS.
 server:
-  # Public address for SDKs and exporters; Settings > Engine can override it.
+  host: 0.0.0.0
+  port: 8081
+  # Public address for SDKs and exporters; Settings -> Engine can override it.
   public_url: "$THREADIFY_PUBLIC_URL:"
   # Exact origin users open the dashboard from (browser sign-in).
   browser_origin: "$THREADIFY_BROWSER_ORIGIN:"
-  port: 8081
-  host: 0.0.0.0
 
 postgres:
   url: "$POSTGRES_URL:postgres://td_engine:tdtdtd@threadify_storage:5432/threadify?sslmode=disable"
   max_connections: 40
   max_idle_connections: 10
 
-logging:
-  level: info
-
-# NATS configuration for notification delivery and archival
 nats:
   mode: external
   url: "nats://threadify-nats:4222"
-  client_id: "threadify-server"
-  stream_name: "NOTIFICATIONS"
-  ack_wait_seconds: 30
 
-  # Consumer configuration
-  consumer_ack_wait_seconds: 30
-  consumer_max_deliver: 3
-  consumer_max_ack_pending: 100
-
-  # Archiver configuration (unlimited retries to prevent data loss)
-  archiver_max_deliver: -1  # -1 = unlimited retries
-  archiver_ack_wait_seconds: 30
-
-  # Stream retention
-  notifications_retention_days: 3
-  dlq_retention_days: 7
-
-# Archiver service configuration
-archiver:
-  enabled: true
-
-  retry:
-    max_attempts: 6
-    initial_backoff_ms: 1000
-    max_backoff_ms: 16000
-
-  streams:
-    consumer_group: "archiver-group"
-    block_timeout_ms: 5000
-    batch_size: 100
-    step_state_flush_interval_ms: 5000  # Flush interval for step state archival
+logging:
+  level: info

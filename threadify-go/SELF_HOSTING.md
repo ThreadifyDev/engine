@@ -393,7 +393,9 @@ features remain hidden until local or external mode is selected.
 threadify serve --config ./config/config.yaml --with-agent
 ```
 
-Configure `ai.gateway` in the Engine YAML first. The flag installs the matching,
+By default the bundled agent uses the Registry's `threadify-agent` model and your
+prepaid AI credits. For private inference, configure `ai.gateway` before starting
+the agent. The flag installs the matching,
 checksum-verified runtime once and starts the bundled agent. For Docker, append
 `serve --with-agent` after the image name; `/data/agent` shares the existing
 persistent `/data` volume. Hosted Engines can instead use `ai.agent.url` without

@@ -92,6 +92,7 @@ type AIConfig struct {
 		Auth      string `yaml:"auth" mapstructure:"auth"`
 		BaseURL   string `yaml:"base_url" mapstructure:"base_url"`
 		Model     string `yaml:"model" mapstructure:"model"`
+		CLIModel  string `yaml:"cli_model" mapstructure:"cli_model"`
 		APIKeyEnv string `yaml:"api_key_env" mapstructure:"api_key_env"`
 		TLS       struct {
 			CAFile   string `yaml:"ca_file" mapstructure:"ca_file"`

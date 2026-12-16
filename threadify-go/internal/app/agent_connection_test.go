@@ -94,6 +94,53 @@ func TestAgentGatewaySettingsAloneDoNotActivateAgent(t *testing.T) {
 	require.NoError(t, connection.close())
 }
 
+func TestLicensedBundledAgentUsesRegistryDefault(t *testing.T) {
+	t.Setenv("THREADIFY_LICENSE_KEY", "test-license")
+	t.Setenv("THREADIFY_REGISTRY_URL", "https://registry.example.test/")
+	cfg := &config.Config{WithAgent: true}
+	defaults := buildAIGatewayDefaults(cfg, "installation", "local")
+	require.Equal(t, "threadify_license", defaults.Auth)
+	require.Equal(t, "https://registry.example.test/api/ai/v1", defaults.BaseURL)
+	require.Equal(t, "threadify-agent", defaults.Model)
+	require.Equal(t, "test-license", defaults.LicenseKey)
+	require.Nil(t, cfg.AI, "deriving defaults must not modify the deployment config")
+
+	cfg.Registry.LicenseKey = "configured-license"
+	cfg.Registry.URL = "https://custom-registry.example.test"
+	cfg.AI = &config.AIConfig{}
+	cfg.AI.Gateway.Model = "deepseek/deepseek-flash"
+	cfg.AI.Gateway.CLIModel = "openai/gpt-6-luna"
+	override := buildAIGatewayDefaults(cfg, "installation", "local")
+	require.Equal(t, "threadify_license", override.Auth)
+	require.Equal(t, "configured-license", override.LicenseKey)
+	require.Equal(t, "https://custom-registry.example.test/api/ai/v1", override.BaseURL)
+	require.Equal(t, cfg.AI.Gateway.Model, override.Model)
+	require.Equal(t, cfg.AI.Gateway.CLIModel, override.CLIModel)
+}
+
+func TestAgentDefaultRequiresLicensedBundledMode(t *testing.T) {
+	t.Setenv("THREADIFY_LICENSE_KEY", "")
+	require.Empty(t, buildAIGatewayDefaults(&config.Config{}, "id", "local").BaseURL)
+	t.Setenv("THREADIFY_LICENSE_KEY", "test-license")
+	for _, mode := range []string{"none", "external"} {
+		require.Empty(t, buildAIGatewayDefaults(&config.Config{}, "id", mode).BaseURL)
+	}
+	for _, setup := range []func(*config.AIConfig){
+		func(ai *config.AIConfig) { ai.Gateway.Auth = "custom" },
+		func(ai *config.AIConfig) { ai.Gateway.APIKeyEnv = "CUSTOM_KEY" },
+		func(ai *config.AIConfig) { ai.Gateway.TLS.CAFile = "ca.pem" },
+		func(ai *config.AIConfig) { disabled := false; ai.Enabled = &disabled },
+		func(ai *config.AIConfig) { ai.Gateway.BaseURL = "https://custom.example.test/v1" },
+	} {
+		cfg := &config.Config{AI: &config.AIConfig{}}
+		setup(cfg.AI)
+		defaults := buildAIGatewayDefaults(cfg, "id", "local")
+		require.Equal(t, "custom", defaults.Auth)
+		require.Equal(t, cfg.AI.Gateway.BaseURL, defaults.BaseURL)
+		require.Empty(t, defaults.Model)
+	}
+}
+
 func TestAgentExternalAvailability(t *testing.T) {
 	clearAgentEnvironment(t)
 	for _, code := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusServiceUnavailable, http.StatusTemporaryRedirect} {

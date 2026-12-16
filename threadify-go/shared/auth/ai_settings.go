@@ -36,6 +36,7 @@ type AIGatewayDefaults struct {
 	RegistryURL    string
 	BaseURL        string
 	Model          string
+	CLIModel       string
 	APIKeyEnv      string
 	LicenseKey     string
 	InstallationID string
@@ -52,6 +53,7 @@ type EffectiveAIGateway struct {
 	Auth           string // "custom" or "threadify_license"
 	BaseURL        string
 	Model          string
+	CLIModel       string
 	APIKey         string
 	APIKeyEnv      string
 	LicenseKey     string
@@ -247,6 +249,7 @@ func defaultGatewayFromConfig(defaults AIGatewayDefaults) EffectiveAIGateway {
 		Auth:           authMode,
 		BaseURL:        baseURL,
 		Model:          strings.TrimSpace(defaults.Model),
+		CLIModel:       strings.TrimSpace(defaults.CLIModel),
 		APIKey:         apiKey,
 		APIKeyEnv:      strings.TrimSpace(defaults.APIKeyEnv),
 		LicenseKey:     strings.TrimSpace(defaults.LicenseKey),
@@ -327,6 +330,7 @@ func (s *BrowserService) rowToEffective(row *aiSettingsRow, defaults AIGatewayDe
 		Auth:           authMode,
 		BaseURL:        strings.TrimRight(strings.TrimSpace(row.BaseURL), "/"),
 		Model:          strings.TrimSpace(row.Model),
+		CLIModel:       strings.TrimSpace(defaults.CLIModel),
 		APIKey:         apiKey,
 		LicenseKey:     strings.TrimSpace(defaults.LicenseKey),
 		InstallationID: strings.TrimSpace(defaults.InstallationID),
@@ -436,6 +440,7 @@ func (s *BrowserService) initialCandidateGateway(existing *aiSettingsRow, defaul
 		Source:         "ui",
 		Enabled:        true,
 		Auth:           "custom",
+		CLIModel:       strings.TrimSpace(defaults.CLIModel),
 		LicenseKey:     strings.TrimSpace(defaults.LicenseKey),
 		InstallationID: strings.TrimSpace(defaults.InstallationID),
 	}, nil
@@ -448,6 +453,7 @@ func mergeCandidateGatewayFields(base EffectiveAIGateway, defaults AIGatewayDefa
 		Auth:           fallbackTrimmed(update.Auth, base.Auth),
 		BaseURL:        fallbackTrimmed(update.BaseURL, base.BaseURL),
 		Model:          fallbackTrimmed(update.Model, base.Model),
+		CLIModel:       base.CLIModel,
 		APIKey:         applyOptionalStringUpdate(base.APIKey, update.APIKey, update.ClearAPIKey),
 		LicenseKey:     base.LicenseKey,
 		InstallationID: base.InstallationID,
@@ -467,7 +473,7 @@ func mergeCandidateGatewayFields(base EffectiveAIGateway, defaults AIGatewayDefa
 			eff.BaseURL = registry.AIGatewayURL(defaults.RegistryURL)
 		}
 		if eff.Model == "" {
-			eff.Model = "threadify-agent"
+			eff.Model = registry.DefaultAgentModel
 		}
 	}
 	return eff, nil
