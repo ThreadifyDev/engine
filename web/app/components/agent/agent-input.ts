@@ -1,5 +1,4 @@
 import type { AgentContext } from './agent-preview';
-import type { RulebookDraft } from './client-tools';
 import { browserHeaders } from '~/lib/browser-session';
 
 type Attachment = { name: string; text: string; warnings: string[] };
@@ -22,14 +21,12 @@ export async function readAttachments(files: File[], signal: AbortSignal): Promi
   return documents;
 }
 
-export function pageContextForAgent(context: AgentContext, enabled: boolean, rulebookDraft: RulebookDraft) {
+export function pageContextForAgent(context: AgentContext, enabled: boolean) {
   if (!enabled) return { pageContextEnabled: false, pageContentAvailable: false };
-  const pathname = context.path.split('?')[0];
   return {
     ...context,
     pageContextEnabled: true,
     pageContentAvailable: false,
-    rulebookDraft: pathname === '/u/rulebooks' ? rulebookDraft : undefined,
   };
 }
 
@@ -38,11 +35,10 @@ type PublicEngineSettings = { public_url: string; config_public_url: string; sou
 export async function connectedPageContext(
   context: AgentContext,
   enabled: boolean,
-  rulebookDraft: RulebookDraft,
   readEngineSettings: (() => Promise<PublicEngineSettings>) | undefined,
   isCurrent: () => boolean,
 ) {
-  const base = pageContextForAgent(context, enabled, rulebookDraft);
+  const base = pageContextForAgent(context, enabled);
   if (!enabled || !readEngineSettings || context.path.split('?')[0] !== '/u/settings' || context.resource?.tab !== 'engine') return base;
   let settings: PublicEngineSettings;
   try {

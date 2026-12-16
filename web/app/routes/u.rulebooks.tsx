@@ -1,20 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Code2, FileText, Layers3, Route, Search, Trash2 } from 'lucide-react';
+import { ArrowRight, FileText, Layers3, Route, Search, Trash2 } from 'lucide-react';
 import { api, RulebookHasImportersError } from '~/lib/api';
 import { graphqlClient, type RulebookSummary } from '~/lib/graphql';
-import AppLayout from '~/components/AppLayout';
 import WorkspacePage from '~/components/WorkspacePage';
 import { TeamChip } from '~/components/TeamChip';
 import { TeamSelect } from '~/components/TeamSelect';
-import RulebookDraftEditor from '~/components/rulebooks/RulebookDraftEditor';
 import RulebookCliGuide from '~/components/rulebooks/RulebookCliGuide';
 import RulebookGettingStarted from '~/components/rulebooks/RulebookGettingStarted';
 import { DeleteBlockedModal } from '~/components/rulebooks/RulebookSharingModals';
 import type { RulebookImporter } from '~/components/rulebooks/rulebook';
 import { GuideDisclosure } from '~/components/GettingStartedGuide';
-import { useAgent } from '~/components/agent/agent-context';
 import { usePermissions } from '~/components/SessionProvider';
 import { useTeams } from '~/hooks/useTeams';
 import { formatTeamError } from '~/lib/team-errors';
@@ -47,8 +44,6 @@ export default function Rulebooks() {
   const [teamFilter, setTeamFilter] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [deleteBlocked, setDeleteBlocked] = useState<{ name: string; importers: RulebookImporter[] } | null>(null);
-  const { rulebookDraft, setRulebookEditorOpen } = useAgent();
-  const hasDraft = Boolean(rulebookDraft.source.trim());
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
@@ -99,22 +94,11 @@ export default function Rulebooks() {
     }
   };
 
-  if (rulebookDraft.open) {
-    return (
-      <AppLayout>
-        <div className="min-h-screen bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
-          <RulebookDraftEditor />
-        </div>
-      </AppLayout>
-    );
-  }
-
   return (
     <WorkspacePage eyebrow="Workflow library" title="Rulebooks"
-      description="Each process has its own rulebook. They live in your repo as code; every upload becomes a new version here."
+      description="Each process has its own rulebook. Every synced or contributed update becomes a new version here."
       actions={canCreate && (
         <div className="flex flex-wrap gap-2 sm:gap-3">
-          <button type="button" onClick={() => setRulebookEditorOpen(true)} className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-pitch px-3 py-2 text-sm sm:px-4 sm:py-2.5 font-extrabold text-ink shadow-sm press focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark"><Code2 className="h-4 w-4" />{hasDraft ? 'Continue draft' : 'Write code'}</button>
           <Link to="/u/rulebooks/generate"
             className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm sm:px-4 sm:py-2.5 font-extrabold text-ink shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark border-[2.5px] border-ink press">
             <Route className="h-4 w-4" /> <span className="sm:hidden">Generate</span><span className="hidden sm:inline">Generate from threads</span>
@@ -160,7 +144,7 @@ export default function Rulebooks() {
             <span className="sr-only">Loading rulebooks</span>
           </div>
         ) : rulebooks.length === 0 && !debouncedSearch && !teamFilter && canCreate ? (
-          <RulebookGettingStarted onWriteCode={() => setRulebookEditorOpen(true)} hasDraft={hasDraft} />
+          <RulebookGettingStarted />
         ) : rulebooks.length === 0 ? (
           <div className="flex flex-col items-center px-6 py-16 text-center">
             <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100 text-stone-500"><FileText className="h-6 w-6" /></span>

@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const output = await build({ stdin: { contents: "export { harnest } from './app/lib/harnest'; export * from './app/components/agent/client-tools'; export { agentInput, readAttachments, connectedPageContext, pageContextForAgent } from './app/components/agent/agent-input'; export { updateToolActivity } from './app/components/agent/tool-activity';", resolveDir: fileURLToPath(new URL('..', import.meta.url)) }, bundle: true, write: false, format: 'esm', platform: 'node' });
-const { harnest, agentInput, readAttachments, connectedPageContext, pageContextForAgent, executeFrontendTool, navigationPath, updateToolActivity, isCodeRulebookSource } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
+const { harnest, agentInput, readAttachments, connectedPageContext, pageContextForAgent, executeFrontendTool, navigationPath, updateToolActivity } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
 const call = (name, args = {}, id = 'client-1') => ({ id, callId: 'call-1', name, arguments: args });
 
 test('navigation only targets supported local pages and encodes entity identifiers', () => {
@@ -74,73 +74,36 @@ test('each page-enabled turn carries the current route, not an earlier page', ()
   assert.match(agentInput('can you read this page', undefined), /Response style for this turn: concise/);
   assert.match(agentInput('explain it', undefined, true), /Response style for this turn: detailed/);
   assert.match(agentInput('can you read this page', undefined), /User request:\ncan you read this page$/);
-  const settingsContext = pageContextForAgent(context, true, { source: codeRulebook, revision: 4, open: true });
+  const settingsContext = pageContextForAgent(context, true);
   assert.equal(settingsContext.pageContentAvailable, false);
-  assert.equal(settingsContext.rulebookDraft, undefined);
-  assert.equal(pageContextForAgent(context, false, { source: '', revision: 0, open: false }).pageContextEnabled, false);
+  assert.equal(pageContextForAgent(context, false).pageContextEnabled, false);
 });
 
 test('connected Engine page context reads saved settings and rejects a route change', async () => {
   const context = { title: 'Settings', path: '/u/settings?tab=engine', detail: 'Engine', resource: { tab: 'engine' } };
-  const draft = { source: '', revision: 0, open: false };
   let reads = 0;
   const read = async () => { reads++; return { public_url: 'https://engine.example.test', config_public_url: '', source: 'ui' }; };
-  const result = await connectedPageContext(context, true, draft, read, () => true);
+  const result = await connectedPageContext(context, true, read, () => true);
   assert.deepEqual(result.connectedPageData, {
     kind: 'engine_settings', read_from: 'engine_settings_api', public_url: 'https://engine.example.test',
     config_public_url: '', source: 'ui', unsaved_form_values_included: false,
   });
-  assert.equal(result.rulebookDraft, undefined);
   assert.equal(reads, 1);
   const toolResult = await executeFrontendTool(call('get_page_context'), {
-    getContext: () => connectedPageContext(context, true, draft, read, () => true),
+    getContext: () => connectedPageContext(context, true, read, () => true),
   }, new AbortController().signal);
   assert.equal(toolResult.context.connectedPageData.public_url, 'https://engine.example.test');
-  assert.equal((await connectedPageContext(context, false, draft, read, () => true)).pageContextEnabled, false);
+  assert.equal((await connectedPageContext(context, false, read, () => true)).pageContextEnabled, false);
   assert.equal(reads, 2);
-  const unavailable = await connectedPageContext(context, true, draft, async () => { throw new Error('network'); }, () => true);
+  const unavailable = await connectedPageContext(context, true, async () => { throw new Error('network'); }, () => true);
   assert.deepEqual(unavailable.connectedPageData, { kind: 'engine_settings', status: 'unavailable' });
-  await assert.rejects(connectedPageContext(context, true, draft, read, () => false), /page changed/);
+  await assert.rejects(connectedPageContext(context, true, read, () => false), /page changed/);
 });
 
-const codeRulebook = 'import { rulebook, buildRule } from "@threadify/rules";\nexport default rulebook("refund", [buildRule("x", { on: "a", check() {} })]);';
-
-test('draft detection requires actual SDK imports and factory calls', () => {
-  assert.equal(isCodeRulebookSource('// import { rulebook } from "@threadify/rules"; rulebook("x", [])'), false);
-  assert.equal(isCodeRulebookSource('import { rulebook } from "@threadify/rules"; const hint = "rulebook(...)";'), false);
-  assert.equal(isCodeRulebookSource('import { rulebook as create } from "@threadify/rules"; export default create("x", []);'), true);
-  assert.equal(isCodeRulebookSource('import * as rules from "@threadify/rules"; export default rules.rulebook("x", []);'), true);
-  assert.equal(isCodeRulebookSource('const {rulebook} = require("@threadify/rules"); module.exports = rulebook("x", []);'), true);
-});
-
-test('draft writes fail closed on stale revision and do not publish', async () => {
-  let draft = { source: 'User changes', revision: 2, open: true };
-  const paths = [];
-  const host = { getDraft: () => draft, writeDraft: source => (draft = { source, revision: 3, open: true }), navigate: async path => paths.push(path) };
-  const signal = new AbortController().signal;
-  assert.equal((await executeFrontendTool(call('open_rulebook_draft', { expected_revision: 1, source: codeRulebook }), host, signal)).error, 'DRAFT_CONFLICT');
-  assert.equal(draft.source, 'User changes');
-  const result = await executeFrontendTool(call('open_rulebook_draft', { expected_revision: 2, source: codeRulebook }), host, signal);
-  assert.equal(result.ok, true);
-  assert.equal(result.published, false);
-  assert.equal(result.format, 'code');
-  assert.deepEqual(paths, ['/u/rulebooks']);
-  assert.equal(draft.source, codeRulebook);
-});
-
-test('code rulebook drafts reject non-TypeScript source', async () => {
-  let draft = { source: '', revision: 1, open: true };
-  const host = {
-    getDraft: () => draft, writeDraft: source => (draft = { source, revision: draft.revision + 1, open: true }),
-    navigate: async () => {}, getContext: () => ({ path: '/u/rulebooks' }),
-  };
-  const signal = new AbortController().signal;
-  const rejected = await executeFrontendTool(call('open_rulebook_draft', { expected_revision: 1, source: 'not a rulebook' }), host, signal);
-  assert.equal(rejected.ok, false);
-  assert.match(rejected.error, /TypeScript rulebook/);
-  assert.equal(draft.source, '', 'a rejected draft leaves the editor alone');
-  assert.equal(isCodeRulebookSource(codeRulebook), true);
-  assert.equal(isCodeRulebookSource('not a rulebook'), false);
+test('removed open_rulebook_draft tool is rejected as unknown', async () => {
+  const res = await executeFrontendTool(call('open_rulebook_draft', { expected_revision: 0, source: 'export default {}' }), {}, new AbortController().signal);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /Unknown frontend tool/);
 });
 
 test('rulebook and trace navigation lands on the new pages', () => {

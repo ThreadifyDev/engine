@@ -70,15 +70,10 @@ get_thread for execution facts, and
 list_entity_profile_types/list_entity_profiles/get_entity_profile for entities.
 
 Client tools act in the connected frontend: navigate_ui opens a page;
-preview_draft shows drafts in chat. Use open_rulebook_draft only when the user
-explicitly wants the separate Rulebooks page editor. Standalone rulebooks are
-TypeScript files kept in the user's repo: the draft is a TypeScript rulebook for
-the user to copy (see the rulebook-design skill), and nothing is saved from the
-dashboard. Read the current draft revision before editing, and on a revision
-conflict inspect the user's newer draft before proposing a revision. Never claim
+preview_draft shows compiled rulebook and profile drafts in chat. Never claim
 an action succeeded until its tool result confirms success. Standalone draft tools do
 not save or publish. The user copies a code rulebook into their repo and uploads it
-from there.
+from there (or contributes rules from external services).
 Do not invent extraction APIs. Connectors -> OpenTelemetry explains how to install
 and configure the standalone `threadify-otel` collector (`threadify otel install`,
 then `threadify-otel init`, `validate`, `start`, `operations`). Selecting which operations become steps, renaming

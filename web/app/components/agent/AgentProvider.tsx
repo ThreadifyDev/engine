@@ -7,7 +7,7 @@ import { agentInput, connectedPageContext, readAttachments } from './agent-input
 import { AgentStateContext } from './agent-context';
 import { harnest, type HarnestStreamEvent } from '~/lib/harnest';
 import { api } from '~/lib/api';
-import { executeFrontendTool, type RulebookDraft } from './client-tools';
+import { executeFrontendTool } from './client-tools';
 import { completedToolActivities, toolResult, updateToolActivity } from './tool-activity';
 import { useAgentStatus } from './use-agent-status';
 import { agentError } from './agent-error';
@@ -40,8 +40,6 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const setAttachments = useCallback((files: File[]) => setUpload({ files }), []);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState('');
-  const [rulebookDraft, setRulebookDraft] = useState<RulebookDraft>({ source: '', revision: 0, open: false });
-  const draftRef = useRef(rulebookDraft);
   const sessionRef = useRef<string | null>(null);
   const runRef = useRef<AbortController | null>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -57,18 +55,6 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   current.current = { context, includeContext, enabled };
   const visible = enabled && isSupported && isOpen;
 
-  const writeDraft = useCallback((source: string, open = draftRef.current.open) => {
-    const next = { source, revision: draftRef.current.revision + 1, open };
-    draftRef.current = next;
-    setRulebookDraft(next);
-    return next;
-  }, []);
-  const editRulebookDraft = (source: string) => { writeDraft(source); };
-  const setRulebookEditorOpen = (open: boolean) => {
-    const next = { ...draftRef.current, open };
-    draftRef.current = next;
-    setRulebookDraft(next);
-  };
   const stop = useCallback(() => {
     runRef.current?.abort();
     runRef.current = null;
@@ -118,9 +104,8 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
       setAttachments([]);
       setIncludeContext(true);
       setError('');
-      if (!signedInRoute) writeDraft('', false);
     }
-  }, [enabled, signedInRoute, stop, writeDraft, setAttachments]);
+  }, [enabled, stop, setAttachments]);
 
   useEffect(() => {
     if (!enabled || !isSupported) return;
@@ -245,14 +230,11 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
             return connectedPageContext(
               snapshot.context,
               snapshot.includeContext,
-              draftRef.current,
               can('engine_settings.read') ? () => api.getEngineSettings() : undefined,
               () => current.current.includeContext && current.current.context.path === snapshot.context.path,
             );
           },
           getEngineSettings: () => api.getEngineSettings(),
-          getDraft: () => draftRef.current,
-          writeDraft: source => writeDraft(source, true),
           navigate: async path => {
             controller.signal.throwIfAborted();
             navigate(path);
@@ -295,7 +277,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   return (
     <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent,
       context, setContextDetail, includeContext, setIncludeContext, detailed, setDetailed, waitingForAnswer, answerQuestion, editChatDraft, messages, composer, setComposer,
-      attachments: upload.files, setAttachments, sendMessage, newConversation, isSending, error: upload.error || error, stop, rulebookDraft, editRulebookDraft, setRulebookEditorOpen }}>
+      attachments: upload.files, setAttachments, sendMessage, newConversation, isSending, error: upload.error || error, stop }}>
       {children}
       <AgentToggleButton />
       {visible && <AgentSidebar isCompact={isCompact} />}

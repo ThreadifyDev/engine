@@ -14,11 +14,10 @@ defaultOutputModes:
 skills:
   - id: design-process
     name: Design a company process
-    description: Guides conversational onboarding, resumes saved drafts, and prepares connected resources for review.
+    description: Guides conversational onboarding in chat and previews connected rulebook and profile drafts for review.
     tags: [threadify, onboarding, processes, rulebooks, jobs, profiles]
     examples:
       - Help me map how we handle returns.
-      - Resume my supplier onboarding draft.
       - Analyze my uploaded process documents and help me set up supplier onboarding.
   - id: analyze-thread
     name: Analyze a Threadify thread

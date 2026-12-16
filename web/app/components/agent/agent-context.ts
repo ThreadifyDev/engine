@@ -1,6 +1,5 @@
 import { createContext, useContext } from 'react';
 import type { AgentContext, AgentMessage } from './agent-preview';
-import type { RulebookDraft } from './client-tools';
 import type { AgentStatus } from './agent-status';
 
 type AgentState = {
@@ -32,9 +31,6 @@ type AgentState = {
   isSending: boolean;
   error: string;
   stop: () => void;
-  rulebookDraft: RulebookDraft;
-  editRulebookDraft: (source: string) => void;
-  setRulebookEditorOpen: (open: boolean) => void;
 };
 
 export const AgentStateContext = createContext<AgentState | null>(null);

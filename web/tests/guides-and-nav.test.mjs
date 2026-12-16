@@ -36,7 +36,7 @@ const output = await build({
       export const renderProfileGettingStarted = () => wrap(React.createElement(ProfileGettingStarted));
       export const renderProfileCliGuide = () => wrap(React.createElement(ProfileCliGuide));
       export const renderDashboardSetupGuides = () => wrap(React.createElement(DashboardSetupGuides));
-      export const renderRulebookGettingStarted = () => wrap(React.createElement(RulebookGettingStarted, { onWriteCode() {}, hasDraft: false }));
+      export const renderRulebookGettingStarted = () => wrap(React.createElement(RulebookGettingStarted));
     `,
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
@@ -183,11 +183,11 @@ test('DashboardSetupGuides renders setup cards for skipped onboarding', () => {
   assert.ok(html.includes(DOCS_URL));
 });
 
-test('RulebookGettingStarted keeps its three-card Rulebook layout via shared guide components', () => {
+test('RulebookGettingStarted renders CLI and thread-generation cards via shared guide components', () => {
   const html = renderRulebookGettingStarted();
   assert.match(html, /Create your first rulebook/);
   assert.match(html, /Use the CLI/);
-  assert.match(html, /Write in the browser/);
+  assert.doesNotMatch(html, /Write in the browser/);
   assert.match(html, /Use existing threads/);
 });
 

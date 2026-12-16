@@ -26,11 +26,9 @@ page context, or model messages. The browser does not handle bearer tokens.
 
 | Tools | Capability |
 | --- | --- |
-| `create_process_design`, `list_process_designs`, `get_process_design`, `analyze_process`, `generate_process_resources`, `revise_process_design` | Read saved process drafts; coordinate parallel analysis/synthesis and fresh-context resource authors; revise and validate generated code. Understanding confirmation and resource creation remain user actions in process review. |
 | `get_page_context` | Read the current route, resource identifiers, supported local editor drafts, and connected page data when page context is enabled. Settings → Engine includes the saved URL; rendered text and unsaved edits are unavailable. |
 | `get_engine_settings` | Read the saved public Engine URL from the authenticated Settings API; it cannot read unsaved form edits. |
 | `navigate_ui` | Navigate to allowlisted Threadify screens and selected resources. |
-| `open_rulebook_draft` | Place a TypeScript rulebook into the visible draft editor, requiring the latest draft revision. |
 | `preview_draft`, `get_chat_drafts` | Compile rulebook/profile definitions and show editable React preview cards inside chat; recover manual edits before revising. No resource is saved. |
 | `ask_question` | Show single-choice, multiple-choice or free-text question cards and resume the same suspended turn after the user's answer. |
 | `list_rulebooks`, `get_rulebook` | Read rulebook source and versions. |
@@ -43,18 +41,16 @@ queries or mutations. Frontend tools use an allowlist of shared handlers, not DO
 selectors or arbitrary JavaScript. Concurrent manual edits invalidate stale agent
 writes and preview results. Saving uses the existing user-operated rulebook button.
 
-### Rulebook design
+### Process onboarding and rulebook design
 
-The [process-design skill](guidance/skills/process-design/SKILL.md) guides company
-onboarding. Ask the agent to map a business process or resume a saved draft.
-Use **Attach documents** in any chat to include PDF, DOCX, Markdown or plain
-text files. The agent chooses skills based on the request.
-The universal agent distributes large explanations/documents across analysis
-specialists, preserves source-linked requirements, and generates multiple files
-after the user confirms the understanding. Process review saves drafts in the
-Engine after a separate code review and approval.
-
-Standalone rulebook authoring remains available:
+The [process-design skill](guidance/skills/process-design/SKILL.md) guides
+conversational process onboarding in chat. Ask the agent to map a business
+process into entity profiles and rulebooks, and use **Attach documents** in any
+chat to include PDF, DOCX, Markdown or plain text files. The agent chooses
+skills based on the request, clarifies requirements with `ask_question`, and
+renders compiled rulebook and profile cards inline with `preview_draft`. Uploaded
+documents and chat drafts are not persisted on the server; copy or sync approved
+TypeScript files from your repository with the CLI.
 
 Replies are concise by default. **Detailed replies** in the composer opts into
 longer explanations and is remembered in this browser. Markdown tables render

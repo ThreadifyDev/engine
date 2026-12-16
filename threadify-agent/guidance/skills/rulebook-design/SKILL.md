@@ -179,15 +179,12 @@ export default rulebook(
 
 Use `preview_draft(kind="rulebook", source=...)` to show the parsed rules and
 editable source directly in chat. Read `get_chat_drafts` before revising a chat
-draft. Use `ask_question` for missing business decisions. Keep the accompanying
-reply brief; do not repeat the source or rules already in the preview card.
-The preview compiles the definition but does not test behavior or resolve imports.
+draft so manual edits survive. Use `ask_question` for missing business decisions.
+Keep the accompanying reply brief; do not repeat the source or rules already in
+the preview card. The preview compiles the definition but does not test behavior
+or resolve imports.
 
-Only if the user asks for the separate page editor, navigate to `rulebooks`, read the draft revision with
-`get_page_context`, and call `open_rulebook_draft` with the complete source and
-expected revision. Preserve user edits; on a revision conflict, read again
-before proposing a new draft. Tell the user to copy the file into their repo
-(e.g., `threadify/rulebooks/<name>.rulebook.ts`), backtest with
-`threadify rule test`, and upload with `threadify rule sync`; never say it was
-backtested, saved, or published. If no frontend is connected, provide a fenced
-`ts` rulebook instead.
+Tell the user to copy the file into their repo (e.g.,
+`threadify/rulebooks/<name>.rulebook.ts`), backtest with `threadify rule test`,
+and upload with `threadify rule sync`; never say it was backtested, saved, or
+published. If no frontend is connected, provide a fenced `ts` rulebook instead.

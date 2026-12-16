@@ -2,12 +2,12 @@ import { getConfig } from '~/config.client';
 import CopyableCommand from '~/components/CopyableCommand';
 import { CliInstallLink, GuideStepsPanel } from '~/components/GettingStartedGuide';
 
-export default function RulebookCliGuide({ fromEditor = false, embedded = false }: { fromEditor?: boolean; embedded?: boolean }) {
+export default function RulebookCliGuide({ embedded = false }: { embedded?: boolean }) {
   const engineUrl = `'${getConfig().engineUrl.replaceAll("'", "'\\''")}'`;
   return (
     <GuideStepsPanel
-      ariaLabel={fromEditor ? 'Upload your draft with the CLI' : 'Create a rulebook with the CLI'}
-      title={fromEditor ? 'Upload your draft with the CLI' : 'Start in your repo with the CLI'}
+      ariaLabel="Create a rulebook with the CLI"
+      title="Start in your repo with the CLI"
       headerRight={<CliInstallLink />}
       intro={
         <>
@@ -25,21 +25,13 @@ export default function RulebookCliGuide({ fromEditor = false, embedded = false 
           ),
         },
         {
-          title: fromEditor ? 'Save your code in your repo' : 'Create an empty foundation, then write your first rule',
+          title: 'Create an empty foundation, then write your first rule',
           content: (
             <>
-              {fromEditor ? (
-                <p className="mt-2 text-xs leading-5">
-                  Copy the code above into <code className="break-all font-mono">threadify/rulebooks/checkout.rulebook.ts</code>.
-                </p>
-              ) : (
-                <>
-                  <CopyableCommand command="threadify rule init checkout" compact={embedded} />
-                  <p className="mt-2 text-xs leading-5">
-                    Creates <code className="break-all font-mono">threadify/rulebooks/checkout.rulebook.ts</code> locally. Open it in your editor and add your first check; the file includes an example to copy into the rule list. This command also works before login.
-                  </p>
-                </>
-              )}
+              <CopyableCommand command="threadify rule init checkout" compact={embedded} />
+              <p className="mt-2 text-xs leading-5">
+                Creates <code className="break-all font-mono">threadify/rulebooks/checkout.rulebook.ts</code> locally. Open it in your editor and add your first check; the file includes an example to copy into the rule list. This command also works before login.
+              </p>
               <p className="mt-2 text-xs leading-5 text-stone-500">
                 An empty foundation needs at least one rule or import before it can be uploaded.
               </p>

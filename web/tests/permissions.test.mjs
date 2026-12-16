@@ -40,7 +40,6 @@ test('AI client tools enforce caller permissions', async () => {
   const viewerPerms = ['rulebook.read.*', 'query.execution.read', 'entity_profile_type.read', 'agent.use'];
   let navigated = '';
   let engineCalled = false;
-  let draftWritten = false;
   const host = {
     can: (perm) => hasPermission(viewerPerms, perm),
     getContext: () => ({ page: 'threads' }),
@@ -49,8 +48,6 @@ test('AI client tools enforce caller permissions', async () => {
       return { public_url: 'http://engine', config_public_url: 'http://engine', source: 'config' };
     },
     navigate: async (p) => { navigated = p; },
-    getDraft: () => ({ source: '', revision: 0, open: false }),
-    writeDraft: (s) => { draftWritten = true; return { source: s, revision: 1, open: true }; },
   };
   const signal = new AbortController().signal;
 
@@ -63,14 +60,6 @@ test('AI client tools enforce caller permissions', async () => {
   assert.equal(navTraceRes.ok, true);
   assert.equal(navigated, '/u/connectors?tab=opentelemetry');
   navigated = '';
-
-  const draftRes = await executeFrontendTool({
-    id: '4', callId: 'c4', name: 'open_rulebook_draft',
-    arguments: { expected_revision: 0, source: 'import { rulebook } from "@threadify/rules"; export default rulebook("x", []);' },
-  }, host, signal);
-  assert.equal(draftRes.ok, false);
-  assert.match(draftRes.error, /rulebook\.create/);
-  assert.equal(draftWritten, false);
 
   const navThreadsRes = await executeFrontendTool({ id: '5', callId: 'c5', name: 'navigate_ui', arguments: { page: 'threads' } }, host, signal);
   assert.equal(navThreadsRes.ok, true);

@@ -1,57 +1,15 @@
-import { parser } from '@lezer/javascript';
 import type { HarnestClientTool } from '~/lib/harnest';
 import { questionSpec, type DraftKind, type QuestionSpec } from './chat-cards';
-
-export type RulebookDraft = {
-  source: string;
-  revision: number;
-  open: boolean;
-};
 
 export type ClientToolHost = {
   getContext: () => unknown;
   getEngineSettings: () => Promise<{ public_url: string; config_public_url: string; source: 'config' | 'ui' | 'unset' }>;
   navigate: (path: string) => Promise<void>;
-  getDraft: () => RulebookDraft;
-  writeDraft: (source: string) => RulebookDraft;
   can?: (permission: string) => boolean;
   previewDraft?: (kind: DraftKind, source: string) => Promise<unknown>;
   getChatDrafts?: () => unknown;
   askQuestion?: (question: QuestionSpec) => Promise<string>;
 };
-
-const typescript = parser.configure({ dialect: 'ts' });
-
-/** Filter draft previews without running user code. Compilation stays authoritative. */
-export function isCodeRulebookSource(source: string): boolean {
-  const tree = typescript.parse(source);
-  const factories = new Set<string>();
-  const calls = new Set<string>();
-  const text = (node?: { from: number; to: number } | null) => node ? source.slice(node.from, node.to) : '';
-  const rulesSDK = (literal: string) => literal.slice(1, -1) === '@threadify/rules';
-  tree.iterate({
-    enter({ name, node }) {
-      if (name === 'ImportDeclaration' && rulesSDK(text(node.getChild('String'))) && !node.getChild('type')) {
-        const group = node.getChild('ImportGroup');
-        for (const binding of group?.getChildren('VariableDefinition') ?? []) {
-          const imported = binding.prevSibling?.name === 'as' ? binding.prevSibling.prevSibling : binding;
-          if (text(imported) === 'rulebook' && imported?.prevSibling?.name !== 'type') factories.add(text(binding));
-        }
-        if (node.getChild('Star')) factories.add(text(node.getChild('VariableDefinition')) + '.rulebook');
-      }
-      if (name === 'CallExpression') {
-        const callee = text(node.firstChild);
-        if (callee === 'require' && rulesSDK(text(node.getChild('ArgList')?.getChild('String')))) {
-          factories.add('rulebook');
-          const binding = node.parent?.getChild('VariableDefinition');
-          if (binding) factories.add(text(binding) + '.rulebook');
-        }
-        calls.add(callee);
-      }
-    },
-  });
-  return [...factories].some(factory => calls.has(factory));
-}
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -121,21 +79,7 @@ export async function executeFrontendTool(call: HarnestClientTool, host: ClientT
       await host.navigate(path);
       return { ok: true, path };
     }
-    if (call.name !== 'open_rulebook_draft') throw new Error('Unknown frontend tool.');
-    if (!permitted('rulebook.create') && !permitted('rulebook.update.*')) {
-      return { ok: false, error: 'Insufficient permissions: rulebook.create or rulebook.update.* required.' };
-    }
-    const draft = host.getDraft();
-    if (!Number.isInteger(args.expected_revision) || args.expected_revision !== draft.revision) {
-      return { ok: false, error: 'DRAFT_CONFLICT', revision: draft.revision, message: 'Read the current draft before changing it.' };
-    }
-    const source = args.source;
-    if (typeof source !== 'string' || source.length > 100_000 || !isCodeRulebookSource(source)) {
-      throw new Error('Provide a complete TypeScript rulebook that imports from "@threadify/rules" and exports rulebook(...), up to 100000 characters.');
-    }
-    const updated = host.writeDraft(source);
-    await host.navigate('/u/rulebooks');
-    return { ok: true, revision: updated.revision, published: false, format: 'code', next_step: 'The user copies this rulebook into their repo and uploads it from there. It is not saved in the dashboard.' };
+    throw new Error('Unknown frontend tool.');
   } catch (error) {
     signal.throwIfAborted();
     return { ok: false, error: error instanceof Error ? error.message : 'Frontend action failed.' };

@@ -10,7 +10,7 @@ export function toolResult(id: string, name: string, result: unknown): ToolActiv
 
 // These already have explicit browser-side lifecycle entries, whose IDs differ
 // from the model call IDs. Do not duplicate them from a JSON continuation.
-const clientTools = new Set(['ask_question', 'preview_draft', 'get_chat_drafts', 'get_page_context', 'get_engine_settings', 'navigate_ui', 'open_rulebook_draft']);
+const clientTools = new Set(['ask_question', 'preview_draft', 'get_chat_drafts', 'get_page_context', 'get_engine_settings', 'navigate_ui']);
 
 export function completedToolActivities(tools: ToolActivity[] = [], output: unknown): ToolActivity[] {
   if (!Array.isArray(output)) return tools;
