@@ -124,6 +124,23 @@ test('setup commands stay inside the existing guides until opened', () => {
   }
 });
 
+test('setup copy buttons are icon-only and identify what they copy', () => {
+  for (const [html, label] of [
+    [renderGettingStarted(), 'Copy code'],
+    [renderThreadsSdkGuide({ embedded: true }), 'Copy command'],
+    [renderProfileCliGuide(), 'Copy command'],
+  ]) {
+    const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)]
+      .filter(([, attrs]) => attrs.includes(`aria-label="${label}"`));
+    assert.ok(buttons.length > 0, label);
+    for (const [, attrs, content] of buttons) {
+      assert.ok(attrs.includes(`title="${label}"`));
+      assert.match(content, /<svg\b/);
+      assert.equal(content.replace(/<[^>]+>/g, '').trim(), '');
+    }
+  }
+});
+
 test('the embedded SDK guide uses a language selector without a second tab bar', () => {
   const html = renderThreadsSdkGuide({ embedded: true });
   assert.match(html, /SDK language/);

@@ -1,7 +1,8 @@
+import CopyButton from '~/components/CopyButton';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Check, Copy, Loader2, Route, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Loader2, Route, TriangleAlert } from 'lucide-react';
 import { api } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
 import { formatTeamError } from '~/lib/team-errors';
@@ -136,7 +137,6 @@ export default function GenerateRulebook() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saved, setSaved] = useState<{ id: string; version: number } | null>(null);
-  const [copied, setCopied] = useState(false);
   // When the rulebook already exists, the draft is shown as changes to its latest version.
   const { data: existing } = useQuery({
     queryKey: ['rulebook', draft?.name, 'latest'],
@@ -257,17 +257,6 @@ export default function GenerateRulebook() {
       setSaveError(formatTeamError(cause, 'Could not save the draft.'));
     } finally {
       setSaving(false);
-    }
-  };
-
-  const copy = async () => {
-    if (!draft) return;
-    try {
-      await navigator.clipboard.writeText(draft.source);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
     }
   };
 
@@ -460,9 +449,7 @@ export default function GenerateRulebook() {
                   <div className="overflow-hidden rounded-xl border-2 border-ink">
                     <div className="flex items-center justify-between gap-2 border-b border-stone-200 bg-white px-4 py-2.5">
                       <span className="font-mono text-xs text-stone-600">{draft.name}.rulebook.ts</span>
-                      <button type="button" className={secondary} onClick={copy}>
-                        {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />} {copied ? 'Copied' : 'Copy code'}
-                      </button>
+                      <CopyButton text={draft.source} label="Copy code" />
                     </div>
                     <pre tabIndex={0} className={`max-h-[28rem] overflow-y-auto whitespace-pre-wrap break-words bg-ink p-4 font-mono text-xs leading-5 text-cream ${focus}`}>{draft.source}</pre>
                   </div>

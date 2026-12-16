@@ -1,10 +1,9 @@
+import CopyButton from '~/components/CopyButton';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import {
   BookOpen,
-  Copy,
-  Check,
   Shield,
   ShieldCheck,
   ShieldAlert,
@@ -77,11 +76,8 @@ export function ThreadHeader({
   onOpenValidations,
 }: ThreadHeaderProps) {
   const { can } = usePermissions();
-  const [copied, setCopied] = useState(false);
-  const [copiedRef, setCopiedRef] = useState<string | null>(null);
   const [integrityOpen, setIntegrityOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
-  const [copiedProof, setCopiedProof] = useState(false);
   const integrityRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
   const steps = thread.steps || [];
@@ -176,8 +172,8 @@ export function ThreadHeader({
     return `${date.toLocaleString()} (${formatDistanceToNow(date, { addSuffix: true })})`;
   };
 
-  const copyProofJson = () => {
-    if (!hashChainStatus) return;
+  const proofJson = () => {
+    if (!hashChainStatus) return '';
     const proof = {
       threadId: thread.id,
       status: thread.status,
@@ -189,9 +185,7 @@ export function ThreadHeader({
       sealedAt: hashChainStatus.sealedAt ?? null,
       seal: hashChainStatus.seal ?? null,
     };
-    navigator.clipboard.writeText(JSON.stringify(proof, null, 2));
-    setCopiedProof(true);
-    setTimeout(() => setCopiedProof(false), 2000);
+    return JSON.stringify(proof, null, 2);
   };
 
   // Older engines only supply the owner ID.
@@ -203,12 +197,6 @@ export function ThreadHeader({
     enabled: !!thread.ownerId && !creatorName,
   });
   const ownerName = resolvedOwner?.find(actor => actor.id === thread.ownerId)?.name?.trim();
-
-  const copyThreadId = () => {
-    navigator.clipboard.writeText(thread.id);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
 
   const statusConfig = {
     active: { label: 'Active', color: 'bg-blue-200 text-ink border-ink' },
@@ -421,24 +409,9 @@ export function ThreadHeader({
                             </div>
                           </dl>
 
-                          <div className="pt-2 border-t-2 border-gray-200">
-                            <button
-                              type="button"
-                              onClick={copyProofJson}
-                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border-2 border-ink bg-mint px-3 py-2 text-xs font-extrabold text-ink shadow-sm hover:brightness-95 transition-all press"
-                            >
-                              {copiedProof ? (
-                                <>
-                                  <Check className="h-3.5 w-3.5 text-green-900" />
-                                  Copied!
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="h-3.5 w-3.5 text-ink" />
-                                  Copy proof JSON
-                                </>
-                              )}
-                            </button>
+                          <div className="flex items-center justify-between pt-2 border-t-2 border-gray-200">
+                            <span className="text-xs font-semibold text-stone-600">Proof JSON</span>
+                            <CopyButton text={proofJson()} label="Copy proof JSON" compact />
                           </div>
                         </div>
                       ) : (
@@ -533,15 +506,10 @@ export function ThreadHeader({
               aria-label="Thread actions"
               className="absolute right-0 top-full z-50 mt-2 w-44 rounded-xl border border-gray-200 bg-white p-1.5 shadow-[0_8px_24px_rgba(27,27,47,0.12)] lg:border-2 lg:border-ink lg:shadow-md"
             >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={copyThreadId}
-                className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-ink hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark lg:min-h-0"
-              >
-                {copied ? <Check className="h-3.5 w-3.5 shrink-0 text-green-700" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
-                {copied ? 'Copied thread ID' : 'Copy thread ID'}
-              </button>
+              <div role="none" className="flex items-center justify-between pl-3 text-xs font-semibold text-ink">
+                <span>Thread ID</span>
+                <CopyButton role="menuitem" text={thread.id} label="Copy thread ID" />
+              </div>
               {isActive && thread.viewerCanInvite && onInvite && (
                 <button
                   type="button"
@@ -676,12 +644,6 @@ export function ThreadHeader({
             const refEntries = refsObj ? Object.entries(refsObj).filter(([key]) => isNaN(Number(key))) : [];
             const hasRefs = refEntries.length > 0;
 
-            const copyToClipboard = (value: string, refKey: string) => {
-              navigator.clipboard.writeText(value);
-              setCopiedRef(refKey);
-              setTimeout(() => setCopiedRef(null), 2000);
-            };
-
             return hasRefs ? (
               <>
                 <div className="text-xs font-semibold text-gray-700 mb-1 flex items-center gap-2">
@@ -703,17 +665,7 @@ export function ThreadHeader({
                       <span className="font-mono text-gray-700" title={String(value)}>
                         {String(value)}
                       </span>
-                      <button
-                        onClick={() => copyToClipboard(String(value), key)}
-                        className="ml-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded transition-colors hover:bg-gray-200 lg:h-7 lg:w-7"
-                        title="Copy value"
-                      >
-                        {copiedRef === key ? (
-                          <Check className="w-2.5 h-2.5 text-green-600" />
-                        ) : (
-                          <Copy className="w-2.5 h-2.5 text-gray-400 hover:text-gray-600" />
-                        )}
-                      </button>
+                      <CopyButton text={String(value)} label={`Copy ${key} value`} compact />
                     </div>
                   ))}
                 </div>

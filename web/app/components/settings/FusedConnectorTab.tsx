@@ -1,3 +1,4 @@
+import CopyButton from '~/components/CopyButton';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
@@ -5,7 +6,6 @@ import {
   ArrowUpDown,
   Check,
   ChevronDown,
-  Copy,
   KeyRound,
   Layers,
   Link2,
@@ -146,6 +146,24 @@ export interface FusedConnectorViewProps {
   onToggleWebhookHandler?: (handler: FusedWebhookHandlerSummary, enabled: boolean) => void;
 }
 
+function WebhookSecretActions({ value, onDismiss }: { value: string; onDismiss?: () => void }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <>
+      <div className="mt-3 flex items-center gap-2">
+        <CopyButton text={value} label="Copy signing secret" onCopyResult={success => setFailed(!success)} />
+        <button type="button" className={secondaryButton} onClick={onDismiss}>Dismiss</button>
+      </div>
+      {failed && (
+        <label className="mt-2 block">
+          Clipboard unavailable. Copy the signing secret manually.
+          <input className={textInput} readOnly value={value} onFocus={event => event.currentTarget.select()} />
+        </label>
+      )}
+    </>
+  );
+}
+
 /** Pure presentational view for the Fused Connector tab (also rendered directly in unit tests). */
 export function FusedConnectorView(props: FusedConnectorViewProps) {
   const { status, teams = [], webhookSecret } = props;
@@ -157,7 +175,6 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
 
   const [opSearch, setOpSearch] = useState('');
   const [expandedOps, setExpandedOps] = useState<Record<string, boolean>>({});
-  const [copiedKey, setCopiedKey] = useState<string>('');
 
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
@@ -193,18 +210,6 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
         visibleInputFields(op.inputFields).some(f => f.toLowerCase().includes(q)),
     );
   }, [status.operations, opSearch]);
-
-  const copyText = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      if (typeof window !== 'undefined') {
-        window.setTimeout(() => setCopiedKey(prev => (prev === key ? '' : prev)), 1800);
-      }
-    } catch {
-      if (key === 'webhook-secret') setCopiedKey('webhook-copy-failed');
-    }
-  };
 
   const openVersionDrawer = () => {
     if (status.oauthLinked && props.availableVersions.length === 0) {
@@ -251,19 +256,7 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
         <div className="rounded-lg border-2 border-ink bg-amber-50 p-4 text-sm">
           <h4 className="font-bold">Webhook signing secret for {status.team.name}</h4>
           <p className="mt-1">Save this secret now if you use signed HTTP webhooks. You can’t retrieve it after leaving this page.</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" className={secondaryButton} onClick={() => copyText('webhook-secret', webhookSecret.value)}>
-              <Copy size={14} aria-hidden="true" />
-              {copiedKey === 'webhook-secret' ? 'Copied' : 'Copy signing secret'}
-            </button>
-            <button type="button" className={secondaryButton} onClick={props.onDismissWebhookSecret}>Dismiss</button>
-          </div>
-          {copiedKey === 'webhook-copy-failed' && (
-            <label className="mt-2 block">
-              Clipboard unavailable. Copy the signing secret manually.
-              <input className={textInput} readOnly value={webhookSecret.value} onFocus={event => event.currentTarget.select()} />
-            </label>
-          )}
+          <WebhookSecretActions value={webhookSecret.value} onDismiss={props.onDismissWebhookSecret} />
         </div>
       )}
 
@@ -540,35 +533,11 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-2 py-0.5 font-mono text-[11px] text-stone-800">
                   <span>threadify job init</span>
-                  <button
-                    type="button"
-                    onClick={() => copyText('cli:wf-init', 'threadify job init')}
-                    aria-label="Copy threadify job init command"
-                    title="Copy job init command"
-                    className="rounded p-0.5 text-stone-500 hover:bg-stone-100 hover:text-ink"
-                  >
-                    {copiedKey === 'cli:wf-init' ? (
-                      <Check size={12} aria-hidden="true" className="text-emerald-700" />
-                    ) : (
-                      <Copy size={12} aria-hidden="true" />
-                    )}
-                  </button>
+                  <CopyButton text="threadify job init" label="Copy threadify job init command" compact />
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-2 py-0.5 font-mono text-[11px] text-stone-800">
                   <span>threadify webhook init</span>
-                  <button
-                    type="button"
-                    onClick={() => copyText('cli:wh-init', 'threadify webhook init')}
-                    aria-label="Copy threadify webhook init command"
-                    title="Copy webhook init command"
-                    className="rounded p-0.5 text-stone-500 hover:bg-stone-100 hover:text-ink"
-                  >
-                    {copiedKey === 'cli:wh-init' ? (
-                      <Check size={12} aria-hidden="true" className="text-emerald-700" />
-                    ) : (
-                      <Copy size={12} aria-hidden="true" />
-                    )}
-                  </button>
+                  <CopyButton text="threadify webhook init" label="Copy threadify webhook init command" compact />
                 </span>
               </div>
             </div>
@@ -619,7 +588,6 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
                       ? cleanInputs
                       : cleanInputs.slice(0, MAX_COLLAPSED_INPUT_FIELDS);
                     const hiddenCount = cleanInputs.length - shownInputs.length;
-                    const copyId = `op:${op.name}`;
 
                     return (
                       <li key={op.name} className="p-3 space-y-1.5 text-xs">
@@ -630,19 +598,7 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
                               {op.kind}
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => copyText(copyId, buildOperationCallSnippet(op))}
-                            aria-label={`Copy ctx.fused("${op.name}") call`}
-                            title={`Copy ctx.fused("${op.name}") call`}
-                            className={rowIconButton}
-                          >
-                            {copiedKey === copyId ? (
-                              <Check size={13} aria-hidden="true" className="text-emerald-700" />
-                            ) : (
-                              <Copy size={13} aria-hidden="true" />
-                            )}
-                          </button>
+                          <CopyButton text={buildOperationCallSnippet(op)} label={`Copy ctx.fused("${op.name}") call`} compact />
                         </div>
 
                         {cleanInputs.length > 0 && (

@@ -1,3 +1,4 @@
+import CopyButton from '~/components/CopyButton';
 import { useState } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { useQuery } from '@tanstack/react-query';
@@ -10,8 +11,6 @@ import {
   Hash,
   Code,
   ChevronRight,
-  Copy,
-  Check,
   ShieldAlert,
   AlertTriangle,
   Info,
@@ -127,18 +126,7 @@ export function StepDetailContent({
   // Only show validations if there are actual failures (not just success)
   const issues = stepValidations.filter(hasIssue);
   const hasActualIssues = issues.length > 0;
-  const [copiedField, setCopiedField] = useState<string | null>(null);
   const [showErrorMessage, setShowErrorMessage] = useState(true);
-
-  const copyToClipboard = async (text: string, field: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedField(field);
-      setTimeout(() => setCopiedField(null), 2000);
-    } catch (err) {
-      console.error('Failed to copy:', err);
-    }
-  };
 
   return (
     <div className="space-y-6">
@@ -146,17 +134,7 @@ export function StepDetailContent({
       <div>
         <div className="flex items-center gap-2 mb-1">
           <h4 className="text-2xl font-bold text-black">{step.stepName}</h4>
-          <button
-            onClick={() => copyToClipboard(`${step.stepName}:${step.idempotencyKey}`, 'header')}
-            className="p-1.5 rounded hover:bg-gray-100 transition-colors"
-            title="Copy step identifier"
-          >
-            {copiedField === 'header' ? (
-              <Check className="w-4 h-4 text-green-600" />
-            ) : (
-              <Copy className="w-4 h-4 text-gray-500" />
-            )}
-          </button>
+          <CopyButton text={`${step.stepName}:${step.idempotencyKey}`} label="Copy step identifier" compact />
           {hasActualIssues ? (
             <AlertTriangle className="w-6 h-6 text-orange-600" />
           ) : step.status === 'success' ? (
@@ -323,17 +301,7 @@ export function StepDetailContent({
               <div className="font-mono text-xs bg-gray-100 p-2 pr-10 rounded break-all">
                 {step.latestStepID}
               </div>
-              <button
-                onClick={() => copyToClipboard(step.latestStepID, 'stepId')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded hover:bg-gray-200 transition-colors opacity-0 group-hover:opacity-100"
-                title="Copy Step ID"
-              >
-                {copiedField === 'stepId' ? (
-                  <Check className="w-3.5 h-3.5 text-green-600" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5 text-gray-600" />
-                )}
-              </button>
+              <CopyButton text={step.latestStepID} label="Copy step ID" compact />
             </div>
           </div>
           <div>
@@ -342,17 +310,7 @@ export function StepDetailContent({
               <div className="font-mono text-xs bg-gray-100 p-2 pr-10 rounded break-all">
                 {step.idempotencyKey}
               </div>
-              <button
-                onClick={() => copyToClipboard(step.idempotencyKey, 'idempKey')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded hover:bg-gray-200 transition-colors opacity-0 group-hover:opacity-100"
-                title="Copy Idempotency Key"
-              >
-                {copiedField === 'idempKey' ? (
-                  <Check className="w-3.5 h-3.5 text-green-600" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5 text-gray-600" />
-                )}
-              </button>
+              <CopyButton text={step.idempotencyKey} label="Copy idempotency key" compact />
             </div>
           </div>
         </div>
@@ -385,9 +343,10 @@ export function StepDetailContent({
             <div className="border-2 border-ink rounded-md p-3">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-medium text-gray-600">Latest Context</span>
+                <CopyButton text={step.latestContext} label="Copy context" compact />
               </div>
               <div className="relative">
-                <pre className="text-xs bg-gray-50 p-2 rounded border-2 border-ink overflow-x-auto font-mono pr-8">
+                <pre className="text-xs bg-gray-50 p-2 rounded border-2 border-ink overflow-x-auto font-mono">
                   {(() => {
                     try {
                       const parsed = JSON.parse(step.latestContext);
@@ -405,17 +364,6 @@ export function StepDetailContent({
                     }
                   })()}
                 </pre>
-                <button
-                  onClick={() => copyToClipboard(step.latestContext || '', 'context')}
-                  className="absolute top-2 right-2 p-1 text-gray-400 hover:text-gray-600 transition-colors"
-                  title="Copy to clipboard"
-                >
-                  {copiedField === 'context' ? (
-                    <Check className="w-4 h-4 text-green-600" />
-                  ) : (
-                    <Copy className="w-4 h-4" />
-                  )}
-                </button>
               </div>
             </div>
           </div>

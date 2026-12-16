@@ -1,8 +1,8 @@
+import CopyButton from '~/components/CopyButton';
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   Check,
-  Copy,
   Loader2,
   Pause,
   Play,
@@ -33,18 +33,6 @@ export interface WebhookHandlersViewProps {
 }
 
 export function WebhookHandlersView(props: WebhookHandlersViewProps) {
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  const copyText = (key: string, text: string) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text);
-    }
-    setCopiedKey(key);
-    window.setTimeout(() => {
-      setCopiedKey(prev => (prev === key ? null : prev));
-    }, 1500);
-  };
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -133,19 +121,7 @@ export function WebhookHandlersView(props: WebhookHandlersViewProps) {
                   className="flex items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white px-3 py-1.5"
                 >
                   <code className="truncate">{item.cmd}</code>
-                  <button
-                    type="button"
-                    onClick={() => copyText(item.key, item.cmd)}
-                    aria-label={`Copy ${item.cmd}`}
-                    title="Copy command"
-                    className={rowIconButton}
-                  >
-                    {copiedKey === item.key ? (
-                      <Check size={12} aria-hidden="true" className="text-emerald-700" />
-                    ) : (
-                      <Copy size={12} aria-hidden="true" />
-                    )}
-                  </button>
+                  <CopyButton text={item.cmd} label={`Copy ${item.cmd}`} compact />
                 </div>
               ))}
             </div>

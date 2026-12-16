@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ArrowLeft, ArrowUpFromLine, Copy, FileCode2, Sparkles, X } from 'lucide-react';
+import CopyButton from '~/components/CopyButton';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { ArrowLeft, ArrowUpFromLine, FileCode2, Sparkles, X } from 'lucide-react';
 import { useAgent } from '~/components/agent/agent-context';
 import RulebookEditor from '~/components/RulebookEditor';
 import Alert from '~/components/Alert';
@@ -42,17 +43,6 @@ export default function RulebookDraftEditor() {
   useEffect(() => { setError(''); setCopied(false); }, [draft.revision]);
   const hasSource = Boolean(draft.source.trim());
 
-  const copyCode = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!hasSource) return;
-    try {
-      await navigator.clipboard.writeText(draft.source);
-      setCopied(true);
-    } catch {
-      setError("Couldn't copy the code. Select it and copy it yourself.");
-    }
-  };
-
   const importFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -82,7 +72,7 @@ export default function RulebookDraftEditor() {
         </div>
         <button type="button" aria-label="Close rulebook editor" onClick={() => setRulebookEditorOpen(false)} className={`shrink-0 rounded-lg p-2 text-stone-400 hover:bg-stone-50 hover:text-stone-700 ${focus}`}><X className="h-4 w-4" /></button>
       </div>
-      <form onSubmit={copyCode}>
+      <div>
         <div className="overflow-hidden rounded-xl border-2 border-ink bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-stone-50/70 px-4 py-3">
             <div className="flex min-w-0 items-center gap-2.5"><FileCode2 className="h-4 w-4 shrink-0 text-stone-400" /><span className="text-xs font-medium text-stone-700">Rulebook code</span><span className="text-[10px] text-stone-400">TypeScript</span></div>
@@ -90,6 +80,15 @@ export default function RulebookDraftEditor() {
               {!hasSource && <button type="button" onClick={() => editRulebookDraft(emptyStarter)} className={`rounded text-xs font-medium text-stone-600 hover:text-stone-900 ${focus}`}>Use empty starter</button>}
               {(!hasSource || draft.source === emptyStarter) && <button type="button" onClick={() => editRulebookDraft(codeExample)} className={`rounded text-xs font-medium text-stone-600 hover:text-stone-900 ${focus}`}>Use an example</button>}
               <button type="button" onClick={() => fileInput.current?.click()} className={`inline-flex items-center gap-1.5 rounded-md text-xs font-medium text-stone-600 hover:text-stone-900 ${focus}`}><ArrowUpFromLine className="h-3.5 w-3.5" />Import file</button>
+              <CopyButton
+                text={draft.source}
+                label="Copy code"
+                disabled={!hasSource}
+                onCopyResult={success => {
+                  setCopied(success);
+                  setError(success ? '' : "Couldn't copy the code. Select it and copy it yourself.");
+                }}
+              />
               <input ref={fileInput} type="file" accept=".ts,.js,.txt" onChange={importFile} aria-label="Import rulebook file" className="hidden" />
             </div>
           </div>
@@ -104,13 +103,8 @@ export default function RulebookDraftEditor() {
         </div>}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4 pb-4">
           <div className="text-xs text-stone-400">{agentEnabled && !agentOpen ? <button type="button" onClick={openAgent} className={`inline-flex items-center gap-1.5 rounded text-stone-500 hover:text-stone-800 ${focus}`}><Sparkles className="h-3.5 w-3.5" strokeWidth={1.5} />Get help with your draft</button> : "Drafts aren't saved to the Engine."}</div>
-          <div className="flex w-full items-center gap-2 sm:w-auto">
-            <button type="submit" disabled={!hasSource} className={`inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-pitch px-4 py-2.5 text-xs font-extrabold text-ink disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none border-[2.5px] border-ink shadow-sm press ${focus}`}>
-              <Copy className="h-3.5 w-3.5" />{copied ? 'Copied' : 'Copy code'}
-            </button>
-          </div>
         </div>
-      </form>
+      </div>
       <RulebookCliGuide fromEditor />
     </section>
   );

@@ -1,7 +1,8 @@
+import CopyButton from '~/components/CopyButton';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import Alert from '~/components/Alert';
 import { api, type EngineUser } from '~/lib/api';
-import { Copy, Lock, Mail, Pencil, Users, X } from 'lucide-react';
+import { Lock, Mail, Pencil, Users, X } from 'lucide-react';
 import { useSession } from '~/components/SessionProvider';
 import { MoveToTeamModal } from '~/components/MoveToTeamModal';
 import { TeamChip } from '~/components/TeamChip';
@@ -129,6 +130,7 @@ export function TeamTab() {
 
   const [users, setUsers] = useState<EngineUser[]>([]);
   const [canManage, setCanManage] = useState(false);
+  const [linkCopyFailed, setLinkCopyFailed] = useState(false);
   const [loginUrl, setLoginUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -237,10 +239,6 @@ export function TeamTab() {
       setEditingRoles([]);
     }
   }
-  async function copyLink() {
-    try { await navigator.clipboard.writeText(loginUrl); setNotice('Sign-in link copied.'); }
-    catch { setError('Copy the sign-in link from the field below.'); }
-  }
   const closeRoleEditor = () => { setEditingUser(null); setEditingRoles([]); };
   useDialogDismiss(Boolean(editingUser), closeRoleEditor, busy);
   const shown = users.filter(user => filter === 'all' || user.status === filter);
@@ -311,10 +309,11 @@ export function TeamTab() {
               </form>
               <div className="rounded-xl border-2 border-ink bg-stone-50 p-4">
                 <label htmlFor="team-sign-in-link" className="text-xs font-semibold uppercase tracking-wide text-stone-500">Sign-in link</label>
-                <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                <div className="mt-2 flex items-center gap-2">
                   <input id="team-sign-in-link" aria-label="Sign-in link" readOnly value={loginUrl} className="min-w-0 flex-1 rounded-lg border-2 border-ink bg-white px-3 py-2.5 font-mono text-xs text-stone-600" />
-                  <button type="button" onClick={copyLink} disabled={!loginUrl} className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink transition hover:bg-stone-100 disabled:opacity-50 shadow-sm press"><Copy className="h-4 w-4" />Copy link</button>
+                  <CopyButton text={loginUrl} label="Copy sign-in link" disabled={!loginUrl} onCopyResult={success => setLinkCopyFailed(!success)} />
                 </div>
+                {linkCopyFailed && <p role="alert" className="mt-2 text-sm text-red-700">Copy the sign-in link from the field above.</p>}
               </div>
             </div>
           </section>

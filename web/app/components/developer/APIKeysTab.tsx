@@ -1,3 +1,4 @@
+import CopyableApiKey from '~/components/CopyableApiKey';
 import { useState, useEffect } from 'react';
 import { Key, Check, GitBranch, BookOpen, Fingerprint, ArrowRight } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -35,7 +36,6 @@ export function APIKeysTab() {
   const [customExpiryDate, setCustomExpiryDate] = useState('');
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [copySuccess, setCopySuccess] = useState(false);
   const [createServiceAccount, setCreateServiceAccount] = useState(false);
   const [serviceAccountRole, setServiceAccountRole] = useState('standard_service');
   const [serviceAccountTeamId, setServiceAccountTeamId] = useState('');
@@ -163,19 +163,6 @@ export function APIKeysTab() {
     }
   };
 
-  const copyToClipboard = async (text: string) => {
-    try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error('Clipboard API unavailable');
-      }
-      await navigator.clipboard.writeText(text);
-      setCopySuccess(true);
-      setTimeout(() => setCopySuccess(false), 2000);
-    } catch {
-      setError('Could not copy automatically. Select the key and copy it manually.');
-    }
-  };
-
   const formatDate = (dateString?: string) => {
     if (!dateString) return 'Never';
     return new Date(dateString).toLocaleDateString('en-US', {
@@ -193,13 +180,6 @@ export function APIKeysTab() {
 
   return (
     <div>
-      {/* Copy Success Notification */}
-      {copySuccess && (
-        <div role="status" className="fixed right-4 top-4 z-50 flex items-center gap-2 rounded-xl border-[3px] border-ink bg-mint px-4 py-3 text-sm font-bold text-ink shadow-md">
-          <Check className="w-4 h-4" /> Copied to clipboard!
-        </div>
-      )}
-
       {/* Error Message */}
       {error && !showCreateModal && (
         <Alert
@@ -314,18 +294,7 @@ export function APIKeysTab() {
                   <p className="text-sm text-green-700 mb-4">
                     Copy this key now. You won&apos;t be able to see it again.
                   </p>
-                  <div className="flex gap-2">
-                    <code className="flex-1 bg-white border-2 border-ink px-3 py-2 text-sm break-all rounded font-mono">
-                      {createdKey}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => void copyToClipboard(createdKey)}
-                      className="whitespace-nowrap rounded-lg bg-pitch px-4 py-2 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
-                    >
-                      Copy
-                    </button>
-                  </div>
+                  <CopyableApiKey apiKey={createdKey} />
                 </div>
 
                 <ThreadsSdkGuide apiKey={createdKey} showApiKeyStep={false} />

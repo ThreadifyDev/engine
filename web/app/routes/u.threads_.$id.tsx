@@ -1,3 +1,4 @@
+import CopyButton from '~/components/CopyButton';
 import { TabBar } from '~/components/TabBar';
 import OverflowMenu from '~/components/OverflowMenu';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -17,9 +18,7 @@ import { RefCard, Referee } from '~/components/Mascots';
 
 import {
   AlertTriangle,
-  Check,
   ChevronRight,
-  Copy,
   Loader2,
   StopCircle,
   UserPlus,
@@ -72,7 +71,6 @@ export default function ThreadDetailPage() {
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [inviteResult, setInviteResult] = useState<ThreadInviteResponse | null>(null);
-  const [inviteCopied, setInviteCopied] = useState(false);
   const [inviteCopyError, setInviteCopyError] = useState(false);
   useDialogDismiss(showEndModal, () => setShowEndModal(false), ending);
   useDialogDismiss(showInviteModal, () => setShowInviteModal(false), inviting);
@@ -433,7 +431,6 @@ export default function ThreadDetailPage() {
     setInviteExpiresIn('24h');
     setInviteError(null);
     setInviteResult(null);
-    setInviteCopied(false);
     setInviteCopyError(false);
     setShowInviteModal(true);
   };
@@ -450,28 +447,11 @@ export default function ThreadDetailPage() {
         expiresIn: inviteExpiresIn,
       });
       setInviteResult(res);
-      setInviteCopied(false);
       setInviteCopyError(false);
     } catch (err) {
       setInviteError(formatTeamError(err, 'Failed to create invite token'));
     } finally {
       setInviting(false);
-    }
-  };
-
-  const handleCopyInviteToken = async () => {
-    if (!inviteResult?.threadToken) return;
-    try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error('Clipboard API unavailable');
-      }
-      await navigator.clipboard.writeText(inviteResult.threadToken);
-      setInviteCopyError(false);
-      setInviteCopied(true);
-      window.setTimeout(() => setInviteCopied(false), 2000);
-    } catch {
-      setInviteCopied(false);
-      setInviteCopyError(true);
     }
   };
 
@@ -1067,14 +1047,7 @@ export default function ThreadDetailPage() {
                       <span className="text-xs font-semibold uppercase tracking-wide text-stone-700">
                         Thread invite token
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyInviteToken()}
-                        className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-2.5 py-1 text-xs font-extrabold text-ink shadow-sm hover:bg-stone-50 press"
-                      >
-                        {inviteCopied ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
-                        {inviteCopied ? 'Copied' : 'Copy'}
-                      </button>
+                      <CopyButton text={inviteResult.threadToken} label="Copy thread invite token" onCopyResult={success => setInviteCopyError(!success)} />
                     </div>
                     <code className="block max-h-28 overflow-y-auto break-all rounded-lg border-2 border-ink bg-white px-3 py-2 font-mono text-xs text-stone-900 select-all">
                       {inviteResult.threadToken}
@@ -1125,7 +1098,6 @@ export default function ThreadDetailPage() {
                       onClick={() => {
                         setInviteResult(null);
                         setInviteError(null);
-                        setInviteCopied(false);
                         setInviteCopyError(false);
                       }}
                       className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink hover:bg-stone-100 press"

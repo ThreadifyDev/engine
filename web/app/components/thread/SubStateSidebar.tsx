@@ -1,5 +1,6 @@
+import CopyButton from '~/components/CopyButton';
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Check } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { type SubStep } from '~/lib/graphql';
 import { formatDistanceToNow } from 'date-fns';
 import RightSidebar from '~/components/RightSidebar';
@@ -19,6 +20,18 @@ function formatPayload(payload: any): string {
   } catch {
     return String(payload);
   }
+}
+
+function Payload({ text }: { text: string }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-xs font-medium text-gray-600">
+        Payload
+        <CopyButton text={text} label="Copy payload" compact />
+      </div>
+      <pre className="max-h-60 overflow-x-auto rounded border-2 border-ink bg-white p-2 font-mono text-xs">{text}</pre>
+    </div>
+  );
 }
 
 interface SubStateSidebarProps {
@@ -48,18 +61,6 @@ export function SubStateSidebar({ subSteps, stepName, stepStartedAt, onClose, on
   // Truncate step name if too long
   const truncatedStepName = stepName.length > 20 ? stepName.substring(0, 20) + '...' : stepName;
   const [expandedIndex, setExpandedIndex] = useState<number>(0);
-  const [copiedField, setCopiedField] = useState<string | null>(null);
-
-  const copyToClipboard = async (text: string, field: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedField(field);
-      setTimeout(() => setCopiedField(null), 2000);
-    } catch (err) {
-      console.error('Failed to copy:', err);
-    }
-  };
-
   return (
     <RightSidebar
       isOpen={true}
@@ -123,25 +124,7 @@ export function SubStateSidebar({ subSteps, stepName, stepStartedAt, onClose, on
                     <div className="border-t border-gray-200 p-3 bg-gray-50 space-y-3">
                       {/* Payload */}
                       {subStep.payload && (typeof subStep.payload === 'string' ? subStep.payload.length > 0 : Object.keys(subStep.payload).length > 0) && (
-                        <div className="space-y-1">
-                          <div className="text-xs font-medium text-gray-600">Payload</div>
-                          <div className="relative">
-                            <pre className="text-xs bg-white p-2 pr-8 rounded border-2 border-ink overflow-x-auto font-mono max-h-60">
-                              {formatPayload(subStep.payload)}
-                            </pre>
-                            <button
-                              onClick={() => copyToClipboard(formatPayload(subStep.payload), `payload-${index}`)}
-                              className="absolute top-2 right-2 p-1 text-gray-400 hover:text-gray-600 transition-colors"
-                              title="Copy to clipboard"
-                            >
-                              {copiedField === `payload-${index}` ? (
-                                <Check className="w-3 h-3 text-green-600" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
-                              )}
-                            </button>
-                          </div>
-                        </div>
+                        <Payload text={formatPayload(subStep.payload)} />
                       )}
 
                     </div>

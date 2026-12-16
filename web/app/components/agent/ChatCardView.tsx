@@ -1,5 +1,6 @@
+import CopyButton from '~/components/CopyButton';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Check, Copy, FileCode2, Loader2, MessageCircle, Code2, LayoutTemplate } from 'lucide-react';
+import { Check, FileCode2, Loader2, MessageCircle, Code2, LayoutTemplate } from 'lucide-react';
 import RuleList from '../rulebooks/RuleList';
 import ProfileViewRenderer from '../profiles/view/ProfileViewRenderer';
 import { draftProfileView, previewDraft, type ChatCard, type DraftCard, type QuestionCard } from './chat-cards';
@@ -56,7 +57,6 @@ function Draft({ card, edit }: { card: DraftCard; edit: (id: string, source: str
   const [result, setResult] = useState({ preview: card.preview, source: card.source });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
   const request = useRef<AbortController | null>(null);
   const source = useRef(card.source);
@@ -76,10 +76,6 @@ function Draft({ card, edit }: { card: DraftCard; edit: (id: string, source: str
       if (!controller.signal.aborted && source.current === candidate) setError(cause instanceof Error ? cause.message : 'Preview failed.');
     } finally { if (request.current === controller) setBusy(false); }
   };
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(card.source); setCopied(true); setError(''); }
-    catch { setError('Could not copy. Select and copy the source below.'); }
-  };
   const preview = result.preview;
   const title = preview.kind === 'rulebook' ? preview.name : preview.definition.name;
   return <section aria-label={`${card.kind === 'rulebook' ? 'Rulebook' : 'Entity profile'} draft`} className="overflow-hidden rounded-xl border border-stone-200 bg-white">
@@ -89,7 +85,7 @@ function Draft({ card, edit }: { card: DraftCard; edit: (id: string, source: str
         <p className="text-[10px] text-stone-400">{card.kind === 'rulebook' ? 'Rulebook' : 'Entity profile'} · Draft</p>
         <h3 className="mt-0.5 break-words text-[13px] font-bold text-stone-800">{title}</h3>
       </div>
-      <button type="button" onClick={copy} title="Copy draft source" className={`${button} inline-flex items-center gap-1.5 text-stone-500 hover:bg-stone-50`}>{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? 'Copied' : 'Copy'}</button>
+      <CopyButton text={card.source} label="Copy draft source" onCopyResult={success => setError(success ? '' : 'Could not copy. Select and copy the source below.')} />
     </header>
     <div className="flex items-center gap-4 border-b border-stone-100 px-4" role="group" aria-label="Draft display">
       {(['preview', 'code'] as const).map(value => <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)} className={`-mb-px inline-flex items-center gap-1.5 border-b-2 pb-2 text-[11px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark ${tab === value ? 'border-stone-700 text-stone-800' : 'border-transparent text-stone-400 hover:text-stone-600'}`}>
@@ -108,7 +104,7 @@ function Draft({ card, edit }: { card: DraftCard; edit: (id: string, source: str
       </>}
     </div> : <div className="p-3">
       <Suspense fallback={<p role="status" className="p-3 text-xs text-stone-400">Loading code editor…</p>}>
-        <DraftCodeEditor source={card.source} label={`${card.kind === 'rulebook' ? 'Rulebook' : 'Profile'} draft source`} onChange={value => { edit(card.id, value); setCopied(false); setError(''); }} />
+        <DraftCodeEditor source={card.source} label={`${card.kind === 'rulebook' ? 'Rulebook' : 'Profile'} draft source`} onChange={value => { edit(card.id, value); setError(''); }} />
       </Suspense>
       <p className="mt-2 text-[10px] text-stone-400">Copy to your repo to test and sync. Nothing is saved here.</p>
     </div>}

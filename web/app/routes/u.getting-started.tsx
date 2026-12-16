@@ -1,6 +1,7 @@
 import { useState, useEffect, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { Check, Copy } from 'lucide-react';
+import CopyableApiKey from '~/components/CopyableApiKey';
+import CopyButton from '~/components/CopyButton';
 import { api } from '~/lib/api';
 import { getConfig } from '~/config.client';
 import AgentSetupOptions from '~/components/AgentSetupOptions';
@@ -32,8 +33,7 @@ export default function GettingStarted() {
   const [apiKey, setApiKey] = useState<string>('');
   const [hasApiKey, setHasApiKey] = useState(false);
   const [creatingKey, setCreatingKey] = useState(false);
-  const [copiedApiKey, setCopiedApiKey] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [selectedLanguage, setSelectedLanguage] = useState('javascript');
   const [codeSamples, setCodeSamples] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -92,18 +92,6 @@ export default function GettingStarted() {
     } finally {
       setCreatingKey(false);
     }
-  };
-
-  const copyApiKey = () => {
-    navigator.clipboard.writeText(apiKey);
-    setCopiedApiKey(true);
-    setTimeout(() => setCopiedApiKey(false), 2000);
-  };
-
-  const copyCode = () => {
-    navigator.clipboard.writeText(codeWithKey);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
   };
 
   const handleCheckInstrumentation = async () => {
@@ -193,33 +181,14 @@ export default function GettingStarted() {
               <p className="mt-1.5 text-sm text-stone-500">
                 This is the <strong className="font-semibold text-stone-800">only time</strong> you&apos;ll see this key. Copy it now and store it securely.
               </p>
-              <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-stretch">
-                <code className="flex min-w-0 flex-1 items-center break-all rounded-lg border-2 border-ink bg-stone-50 px-4 py-3 font-mono text-sm text-stone-900">
-                  {apiKey}
-                </code>
-                <button
-                  type="button"
-                  onClick={copyApiKey}
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-pitch px-5 py-3 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
-                >
-                  {copiedApiKey ? (
-                    <>
-                      <Check className="h-4 w-4 text-emerald-400" /> Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4" /> Copy
-                    </>
-                  )}
-                </button>
-              </div>
+              <CopyableApiKey apiKey={apiKey} />
             </>
           )}
         </section>
 
         <section aria-label="Workflow setup" className="mb-8 overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
           <AgentSetupOptions task="onboarding" skillNote="Ask your coding agent to instrument your first workflow in your repo.">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-stone-50/80 px-4 py-3 sm:px-5">
+            <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-stone-50/80 px-4 py-3 sm:px-5">
               <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
                 {loading ? (
                   <div className="h-9 w-56 animate-pulse rounded-lg bg-stone-200/80" />
@@ -260,24 +229,15 @@ export default function GettingStarted() {
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={copyCode}
+              <CopyButton
+                text={codeWithKey}
+                label="Copy code"
                 disabled={loading || !codeWithKey}
-                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm transition hover:bg-stone-50 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-50 press"
-              >
-                {copiedCode ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5 text-stone-500" /> Copy code
-                  </>
-                )}
-              </button>
+                onCopyResult={success => setCopyFailed(!success)}
+              />
             </div>
 
+            {copyFailed && <p role="alert" className="px-4 py-2 text-sm text-red-700">Select the code and copy it manually.</p>}
             <div id="language-panel" role="tabpanel" aria-label={`${languageLabel(activeLanguage)} SDK example`} className="overflow-x-auto bg-ink p-5 sm:p-6">
               {loading ? (
                 <div className="space-y-2.5 py-2">
