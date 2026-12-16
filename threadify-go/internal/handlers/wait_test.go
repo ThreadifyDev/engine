@@ -200,7 +200,7 @@ func TestCancelAndDisconnectReleaseServerWaits(t *testing.T) {
 	require.NoError(t, rpc.Shutdown(ctx))
 	select {
 	case err := <-secondDone:
-		require.Error(t, err)
+		require.Equal(t, connect.CodeCanceled, connect.CodeOf(err))
 	case <-time.After(2 * time.Second):
 		t.Fatal("WaitFor RPC never returned on shutdown")
 	}

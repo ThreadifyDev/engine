@@ -277,6 +277,11 @@ func (h *SDKRPCHandler) callSession(
 	if slot != nil {
 		defer slot.finish()
 		result = h.await(slot.ctx, session, action, raw, result)
+		// Session shutdown can cancel the wait before AfterFunc cancels the RPC.
+		// A wait deadline still returns its normal timed_out decision.
+		if err := slot.ctx.Err(); err == context.Canceled {
+			return nil, rpcContextError(err)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, rpcContextError(err)
