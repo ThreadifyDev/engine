@@ -1,4 +1,5 @@
-# Hostlier v2 deployment manifest for Threadify Engine with managed PostgreSQL.
+# Hostlier v2 deployment manifest for Threadify Engine (managed PostgreSQL by default,
+# with an optional commented-out PostgreSQL 16 sidecar at the bottom).
 # Validate offline: hostlier app validate --file .hostlier
 # Deploy:           hostlier app deploy --file .hostlier --route https://threadify.apps.example.com --server production
 version: 2
@@ -34,6 +35,8 @@ secrets:
   THREADIFY_LICENSE_KEY: secret://threadify-license-key
   # Optional: encrypt auto-generated Ed25519 + ML-DSA-65 signing key seeds at rest in Postgres.
   # THREADIFY_SIGNING_MASTER_KEY: secret://threadify-signing-master-key
+  # Sidecar mode only (uncomment when using the bundled PostgreSQL 16 sidecar below):
+  # POSTGRES_URL: secret://threadify-postgres-url
 volumes:
   data:
     mount: /data
@@ -44,6 +47,8 @@ resources:
 health:
   path: /health
   timeoutSeconds: 120
+# Option 1 (default): Hostlier-managed PostgreSQL resource package.
+# Comment out dependencies + bindings below if switching to the bundled sidecar.
 dependencies:
   database:
     type: postgres
@@ -51,3 +56,27 @@ dependencies:
     storage: 2Gi
 bindings:
   POSTGRES_URL: database.url
+# Option 2: Bundled PostgreSQL 16 sidecar (for controllers without the postgres package).
+# Comment out dependencies + bindings above, uncomment secrets.POSTGRES_URL and sidecars below.
+# sidecars:
+#   database:
+#     source:
+#       image: postgres:16-alpine
+#     endpoint:
+#       exposure: loopback
+#       port: 5432
+#     env:
+#       POSTGRES_USER: threadify
+#       POSTGRES_DB: threadify
+#     secrets:
+#       POSTGRES_PASSWORD: secret://threadify-postgres-password
+#     volumes:
+#       data:
+#         mount: /var/lib/postgresql/data
+#         size: 2Gi
+#     resources:
+#       cpu: "0.5"
+#       memory: 256Mi
+#     health:
+#       exec: [pg_isready, -U, threadify, -d, threadify]
+#       timeoutSeconds: 60

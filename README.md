@@ -74,7 +74,7 @@ Ready-to-use deployment templates live in [`deploy/`](deploy/):
 
 | Platform | Template | Includes PostgreSQL |
 | --- | --- | --- |
-| **Hostlier** (VPS) | [deploy/hostlier](deploy/hostlier/README.md) (`.hostlier` / `sidecar.hostlier`) | Managed resource or bundled PostgreSQL 16 sidecar |
+| **Hostlier** (VPS) | [deploy/hostlier](deploy/hostlier/README.md) (`.hostlier`) | Managed Postgres or commented-out PostgreSQL 16 sidecar |
 | **Coolify** (VPS) | [deploy/coolify](deploy/coolify/README.md) (`docker-compose.yml`) | Bundled PostgreSQL 16 |
 | **Vercel Containers** | [deploy/vercel](deploy/vercel/README.md) (`vercel.json` + `Dockerfile.vercel`) | Bring external PostgreSQL 16+ |
 | **Cloudflare Containers** | [deploy/cloudflare](deploy/cloudflare/README.md) (`wrangler.jsonc` + Worker proxy) | Bring external PostgreSQL 16+ |

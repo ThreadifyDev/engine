@@ -1,6 +1,6 @@
 # Deploy Threadify Engine on Hostlier
 
-This directory provides ready-to-validate Hostlier v2 deployment manifests for **Threadify Engine** (`ghcr.io/threadifydev/engine`) with persistent `/data` storage (embedded NATS JetStream + optional agent runtime cache), streaming HTTP / gRPC / gRPC-Web / MCP support, and either **Hostlier-managed PostgreSQL** ([.hostlier](.hostlier)) or a **bundled PostgreSQL 16 sidecar** ([sidecar.hostlier](sidecar.hostlier)).
+This directory provides a ready-to-validate Hostlier v2 deployment manifest ([.hostlier](.hostlier)) for **Threadify Engine** (`ghcr.io/threadifydev/engine`) with persistent `/data` storage (embedded NATS JetStream + optional agent runtime cache), streaming HTTP / gRPC / gRPC-Web / MCP support, and **Hostlier-managed PostgreSQL** by default (with a commented-out **bundled PostgreSQL 16 sidecar** block in the same file).
 
 ## Prerequisites
 
@@ -35,7 +35,7 @@ hostlier app deploy --file .hostlier \
 
 ## Option 2: Deploy with Bundled PostgreSQL 16 Sidecar
 
-If your Hostlier controller does not have the `postgres` resource package installed, use [sidecar.hostlier](sidecar.hostlier). Hostlier starts `postgres:16-alpine` on loopback (`127.0.0.1:5432`) with persistent storage before starting Engine.
+If your Hostlier controller does not have the `postgres` resource package installed, edit [.hostlier](.hostlier) to comment out `dependencies` and `bindings` and uncomment `secrets.POSTGRES_URL` and the `sidecars` block at the bottom. Hostlier will start `postgres:16-alpine` on loopback (`127.0.0.1:5432`) with persistent storage before starting Engine.
 
 ```bash
 export THREADIFY_LICENSE_KEY='<your-license-key>'
@@ -47,8 +47,8 @@ printf 'postgres://threadify:%s@127.0.0.1:5432/threadify?sslmode=disable' "$PG_P
   | hostlier secret set threadify-postgres-url --stdin --server production
 
 cd deploy/hostlier
-hostlier app validate --file sidecar.hostlier
-hostlier app deploy --file sidecar.hostlier \
+hostlier app validate --file .hostlier
+hostlier app deploy --file .hostlier \
   --route https://threadify.apps.example.com \
   --server production
 ```
@@ -60,4 +60,3 @@ Uncomment `THREADIFY_WITH_AGENT: "true"` and `THREADIFY_AI_GATEWAY_AUTH: threadi
 ## Notes
 
 - **Pin a release tag:** Replace `ghcr.io/threadifydev/engine:latest` with a release tag or immutable digest before deploying to production.
-- **Hosted Threadify Cloud:** Per-tenant Threadify Cloud provisioning manifests live under [threadify-cloud/](threadify-cloud/README.md).
