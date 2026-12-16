@@ -68,6 +68,7 @@ def test_cli_client_tools_are_discovered_with_expected_signatures(tools):
         "repo_list_files": ("path", "pattern", "limit"),
         "repo_search": ("query", "path", "file_pattern", "regex", "max_results"),
         "repo_read_file": ("path", "start_line", "end_line"),
+        "fetch_url": ("url",),
         "test_rulebook_draft": ("name", "source", "since", "limit"),
         "propose_rulebook": ("name", "source", "summary", "path"),
         "propose_code_change": ("summary", "files"),

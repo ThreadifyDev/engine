@@ -32,7 +32,7 @@ PYTHON_BINDINGS = {
     "source/lifecycle/credentials.py", "source/lifecycle/storage.py", "source/lifecycle/skills.py",
     "source/lifecycle/surface_policy.py", "source/tools/propose_code_change.py",
     "source/tools/get_page_context.py",
-    "source/tools/get_engine_settings.py", "source/tools/ask_question.py", "source/tools/open_rulebook_draft.py",
+    "source/tools/get_engine_settings.py", "source/tools/ask_question.py",
     "source/tools/get_chat_drafts.py", "source/tools/navigate_ui.py", "source/tools/preview_draft.py",
     "source/tools/propose_rulebook.py", "source/tools/read_pdf.py", "source/tools/repo_list_files.py", "source/tools/repo_read_file.py",
     "source/tools/repo_search.py", "source/tools/test_rulebook_draft.py",

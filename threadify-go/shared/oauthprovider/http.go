@@ -69,16 +69,17 @@ func (h *HTTPServer) isRateLimited(r *http.Request) bool {
 func (h *HTTPServer) matchRoute(r *http.Request) http.HandlerFunc {
 	type routeKey struct{ method, path string }
 	exact := map[routeKey]http.HandlerFunc{
-		{http.MethodGet, "/oauth/authorize"}:                             h.authorize,
-		{http.MethodPost, "/oauth/authorize/consent"}:                    h.consent,
-		{http.MethodPost, "/oauth/token"}:                                h.token,
-		{http.MethodPost, "/oauth/revoke"}:                               h.revoke,
-		{http.MethodGet, "/.well-known/oauth-authorization-server"}:      h.metadata,
-		{http.MethodGet, "/.well-known/oauth-protected-resource/mcp"}:    h.resourceMetadata,
-		{http.MethodGet, "/.well-known/oauth-protected-resource"}:        h.resourceMetadata,
-		{http.MethodPost, "/v1/oauth/clients"}:                           h.createClient,
-		{http.MethodGet, "/v1/oauth/clients"}:                            h.clients,
-		{http.MethodGet, "/oauth/connected-apps"}:                        h.connectedApps,
+		{http.MethodGet, "/oauth/authorize"}:                          h.authorize,
+		{http.MethodPost, "/oauth/authorize/consent"}:                 h.consent,
+		{http.MethodPost, "/oauth/token"}:                             h.token,
+		{http.MethodPost, "/oauth/revoke"}:                            h.revoke,
+		{http.MethodPost, "/oauth/register"}:                          h.registerClient,
+		{http.MethodGet, "/.well-known/oauth-authorization-server"}:   h.metadata,
+		{http.MethodGet, "/.well-known/oauth-protected-resource/mcp"}: h.resourceMetadata,
+		{http.MethodGet, "/.well-known/oauth-protected-resource"}:     h.resourceMetadata,
+		{http.MethodPost, "/v1/oauth/clients"}:                        h.createClient,
+		{http.MethodGet, "/v1/oauth/clients"}:                         h.clients,
+		{http.MethodGet, "/oauth/connected-apps"}:                     h.connectedApps,
 	}
 	if fn, ok := exact[routeKey{r.Method, r.URL.Path}]; ok {
 		return fn
@@ -163,15 +164,32 @@ func (h *HTTPServer) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	redirect, _ := url.Parse(req.RedirectURI)
-	scopeLabel, scopeDescription := "Requested access", strings.Join(result.Scope, ", ")
-	if len(result.Scope) == 1 && result.Scope[0] == ScopeRulebookReadAll {
-		scopeLabel = "View rulebooks"
-		scopeDescription = "Read your rulebooks. This application cannot create, edit, or delete them."
-	}
+	scopeLabel, scopeDescription := consentScopeDisplay(result.Scope)
 	_ = consentTemplate.Execute(w, struct{ Client, ClientID, RedirectURI, RedirectHost, Scope, ScopeLabel, ScopeDescription, State, Challenge string }{
-		result.Client.Name, req.ClientID, req.RedirectURI, redirect.Hostname(), strings.Join(result.Scope, " "), scopeLabel, scopeDescription, req.State, req.CodeChallenge,
+		result.Client.Name, req.ClientID, req.RedirectURI, consentRedirectDisplay(req.RedirectURI), strings.Join(result.Scope, " "), scopeLabel, scopeDescription, req.State, req.CodeChallenge,
 	})
+}
+
+func consentScopeDisplay(scopes []string) (string, string) {
+	if len(scopes) == 1 && scopes[0] == ScopeRulebookReadAll {
+		return "View rulebooks", "Read your rulebooks. This application cannot create, edit, or delete them."
+	}
+	if len(scopes) == 1 && scopes[0] == ScopeMCPRead {
+		return "Inspect threads and profiles via MCP", "Read your threads, rulebook violations, and entity profiles through MCP. This application cannot modify data or settings."
+	}
+	return "Requested access", strings.Join(scopes, ", ")
+}
+
+func consentRedirectDisplay(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" && parsed.Host != "" {
+		return scheme + "://" + parsed.Host
+	}
+	return parsed.Hostname()
 }
 func (h *HTTPServer) consent(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
@@ -275,7 +293,51 @@ func (h *HTTPServer) revoke(w http.ResponseWriter, r *http.Request) {
 }
 func (h *HTTPServer) metadata(w http.ResponseWriter, r *http.Request) {
 	base := strings.TrimRight(h.PublicURL, "/")
-	jsonReply(w, 200, map[string]any{"issuer": base, "authorization_endpoint": base + "/oauth/authorize", "token_endpoint": base + "/oauth/token", "revocation_endpoint": base + "/oauth/revoke", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "code_challenge_methods_supported": []string{"S256"}, "token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"}, "scopes_supported": PilotScopes()})
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	doc := map[string]any{
+		"issuer":                                base,
+		"authorization_endpoint":                base + "/oauth/authorize",
+		"token_endpoint":                        base + "/oauth/token",
+		"revocation_endpoint":                   base + "/oauth/revoke",
+		"response_types_supported":              []string{"code"},
+		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":      []string{"S256"},
+		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
+		"scopes_supported":                      PilotScopes(),
+	}
+	if h.Service.DynamicRegistrationEnabled() {
+		doc["registration_endpoint"] = base + "/oauth/register"
+	}
+	jsonReply(w, 200, doc)
+}
+
+func (h *HTTPServer) registerClient(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	var req oauthserver.DynamicClientRegistrationRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
+		oauthError(w, http.StatusBadRequest, "invalid_client_metadata")
+		return
+	}
+	resp, err := h.Service.RegisterDynamicClient(r.Context(), req)
+	if err != nil {
+		status, code := dcrErrorStatusAndCode(err)
+		oauthError(w, status, code)
+		return
+	}
+	jsonReply(w, http.StatusCreated, resp)
+}
+
+func dcrErrorStatusAndCode(err error) (int, string) {
+	switch {
+	case errors.Is(err, oauthserver.ErrDynamicRegistrationDisabled):
+		return http.StatusForbidden, "access_denied"
+	case errors.Is(err, oauthserver.ErrInvalidRedirectURI):
+		return http.StatusBadRequest, "invalid_redirect_uri"
+	case errors.Is(err, oauthserver.ErrInvalidClientMetadata), errors.Is(err, oauthserver.ErrInvalidScope), errors.Is(err, oauthserver.ErrInvalidOAuthClient):
+		return http.StatusBadRequest, "invalid_client_metadata"
+	default:
+		return http.StatusServiceUnavailable, "temporarily_unavailable"
+	}
 }
 func (h *HTTPServer) resourceMetadata(w http.ResponseWriter, r *http.Request) {
 	base := strings.TrimRight(h.PublicURL, "/")

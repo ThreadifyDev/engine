@@ -61,7 +61,16 @@ func (t mcpBearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(copy)
 }
 
-func TestMCPConnectWithOAuthAuthorizationCode(t *testing.T) {
+// mcpOAuthFixture is a live Engine OAuth + MCP server backed by a per-test
+// PostgreSQL schema. Its client never follows redirects.
+type mcpOAuthFixture struct {
+	serverURL string
+	pool      *pgxpool.Pool
+	client    *http.Client
+}
+
+func newMCPOAuthFixture(t *testing.T) *mcpOAuthFixture {
+	t.Helper()
 	dsn := os.Getenv("THREADIFY_AUTH_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set THREADIFY_AUTH_TEST_DATABASE_URL for PostgreSQL OAuth MCP integration test")
@@ -70,7 +79,6 @@ func TestMCPConnectWithOAuthAuthorizationCode(t *testing.T) {
 	admin, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
 	schema := "mcp_oauth_" + strings.ToLower(strconv.FormatInt(int64(os.Getpid()), 16)) + "_" + strings.ToLower(strconv.FormatInt(time.Now().UnixNano(), 16))
-	// A per-test schema keeps this test independent of a running Engine.
 	_, err = admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize())
 	require.NoError(t, err)
 	cfg, err := pgxpool.ParseConfig(dsn)
@@ -83,10 +91,16 @@ func TestMCPConnectWithOAuthAuthorizationCode(t *testing.T) {
 		_, _ = admin.Exec(context.Background(), "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE")
 		admin.Close()
 	})
-	_, err = pool.Exec(ctx, `CREATE TABLE users(id varchar(255) PRIMARY KEY, company_id varchar(255), email varchar(255) UNIQUE NOT NULL, full_name varchar(255), email_verified bool DEFAULT false, onboarding_completed bool DEFAULT false, first_instrumentation_done bool DEFAULT false, last_login_at timestamp);
-CREATE TABLE service_accounts(id varchar(255) PRIMARY KEY, company_id varchar(255), name text, is_active bool DEFAULT true);
-CREATE TABLE user_roles(principal_id varchar(255), principal_type varchar(50), role_name varchar(100), assigned_by varchar(255), PRIMARY KEY(principal_id,role_name));
-CREATE TABLE api_keys(id varchar(255) PRIMARY KEY, company_id varchar(255), user_id varchar(255), service_account_id varchar(255), key_hash varchar(255) UNIQUE, is_active bool DEFAULT true, revoked_at timestamp, expires_at timestamp);`)
+	_, err = pool.Exec(ctx, `CREATE TABLE companies(id varchar(255) PRIMARY KEY,name varchar(255) NOT NULL,thread_retention_days int NOT NULL DEFAULT 0,updated_at timestamp NOT NULL DEFAULT NOW());
+INSERT INTO companies(id,name) VALUES('company','Test');
+CREATE TABLE teams(id varchar(255) PRIMARY KEY,company_id varchar(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,name varchar(255) NOT NULL,slug varchar(255) NOT NULL,description text,is_default bool NOT NULL DEFAULT false,created_by varchar(255),deleted_at timestamp,deleted_by varchar(255),created_at timestamp NOT NULL DEFAULT NOW(),updated_at timestamp NOT NULL DEFAULT NOW());
+CREATE UNIQUE INDEX idx_teams_slug_active ON teams(slug) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX idx_teams_one_default ON teams((true)) WHERE is_default;
+INSERT INTO teams(id,company_id,name,slug,is_default) VALUES('default-team','company','Default','default',true);
+CREATE TABLE users(id varchar(255) PRIMARY KEY,company_id varchar(255),team_id varchar(255) NOT NULL DEFAULT 'default-team' REFERENCES teams(id),email varchar(255) UNIQUE NOT NULL,full_name varchar(255),email_verified bool DEFAULT false,onboarding_completed bool DEFAULT false,first_instrumentation_done bool DEFAULT false,last_login_at timestamp,updated_at timestamp NOT NULL DEFAULT NOW());
+CREATE TABLE service_accounts(id varchar(255) PRIMARY KEY,company_id varchar(255),team_id varchar(255) NOT NULL DEFAULT 'default-team' REFERENCES teams(id),name text,is_active bool DEFAULT true,updated_at timestamp NOT NULL DEFAULT NOW());
+CREATE TABLE user_roles(principal_id varchar(255),principal_type varchar(50),role_name varchar(100),assigned_by varchar(255),PRIMARY KEY(principal_id,role_name));
+CREATE TABLE api_keys(id varchar(255) PRIMARY KEY,company_id varchar(255),user_id varchar(255),service_account_id varchar(255),key_hash varchar(255) UNIQUE,is_active bool DEFAULT true,revoked_at timestamp,expires_at timestamp);`)
 	require.NoError(t, err)
 
 	gin.SetMode(gin.TestMode)
@@ -120,9 +134,16 @@ CREATE TABLE api_keys(id varchar(255) PRIMARY KEY, company_id varchar(255), user
 	require.NoError(t, err)
 	server.Config.Handler = wrapped
 	server.Start()
-	defer server.Close()
+	t.Cleanup(server.Close)
 	client := server.Client()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &mcpOAuthFixture{serverURL: serverURL, pool: pool, client: client}
+}
+
+func TestMCPConnectWithOAuthAuthorizationCode(t *testing.T) {
+	ctx := t.Context()
+	f := newMCPOAuthFixture(t)
+	serverURL, pool, client := f.serverURL, f.pool, f.client
 
 	request := func(method, path, body, contentType string, cookies []*http.Cookie, csrf string) *http.Response {
 		t.Helper()
@@ -241,4 +262,91 @@ CREATE TABLE api_keys(id varchar(255) PRIMARY KEY, company_id varchar(255), user
 	require.NoError(t, err)
 	_, err = session.ListTools(ctx, nil)
 	require.Error(t, err)
+}
+
+func TestMCPConnectWithDynamicClientRegistration(t *testing.T) {
+	ctx := t.Context()
+	f := newMCPOAuthFixture(t)
+	serverURL, httpClient := f.serverURL, f.client
+
+	// 1. Discover protected resource metadata -> authorization server metadata -> registration_endpoint.
+	metaResp, err := httpClient.Get(serverURL + "/.well-known/oauth-authorization-server")
+	require.NoError(t, err)
+	var asMeta struct {
+		RegistrationEndpoint string `json:"registration_endpoint"`
+	}
+	require.NoError(t, json.NewDecoder(metaResp.Body).Decode(&asMeta))
+	metaResp.Body.Close()
+	require.Equal(t, serverURL+"/oauth/register", asMeta.RegistrationEndpoint)
+
+	// 2. Dynamically register a public PKCE MCP client with no admin credentials.
+	dcrResp, err := httpClient.Post(asMeta.RegistrationEndpoint, "application/json", strings.NewReader(`{"client_name":"Claude Code","redirect_uris":["http://127.0.0.1:54321/callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"}`))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, dcrResp.StatusCode)
+	var dcr struct {
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+		Scope        string `json:"scope"`
+	}
+	require.NoError(t, json.NewDecoder(dcrResp.Body).Decode(&dcr))
+	dcrResp.Body.Close()
+	require.NotEmpty(t, dcr.ClientID)
+	require.Empty(t, dcr.ClientSecret)
+	require.Equal(t, "query.execution.read", dcr.Scope)
+
+	// 3. Sign in as a human browser user and approve the dynamically registered client.
+	loginReq, err := http.NewRequest(http.MethodPost, serverURL+"/auth/api-key/exchange", strings.NewReader(`{"api_key":"test-license"}`))
+	require.NoError(t, err)
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginReq.Header.Set("Origin", serverURL)
+	loginResp, err := httpClient.Do(loginReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, loginResp.StatusCode)
+	cookies := loginResp.Cookies()
+	loginResp.Body.Close()
+
+	verifier := strings.Repeat("d", 43)
+	digest := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(digest[:])
+	values := url.Values{"client_id": {dcr.ClientID}, "redirect_uri": {"http://127.0.0.1:54321/callback"}, "response_type": {"code"}, "scope": {dcr.Scope}, "state": {"dcr-mcp"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}}
+	consentValues := url.Values{}
+	for k, v := range values {
+		consentValues[k] = v
+	}
+	consentValues.Set("decision", "allow")
+	consentReq, err := http.NewRequest(http.MethodPost, serverURL+"/oauth/authorize/consent", strings.NewReader(consentValues.Encode()))
+	require.NoError(t, err)
+	consentReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	consentReq.Header.Set("Origin", serverURL)
+	for _, c := range cookies {
+		consentReq.AddCookie(c)
+	}
+	consentResp, err := httpClient.Do(consentReq)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusFound, consentResp.StatusCode)
+	redirect, err := url.Parse(consentResp.Header.Get("Location"))
+	require.NoError(t, err)
+	consentResp.Body.Close()
+
+	// 4. Exchange code with PKCE only (no client_secret) and connect MCP client.
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {redirect.Query().Get("code")}, "redirect_uri": {"http://127.0.0.1:54321/callback"}, "code_verifier": {verifier}, "client_id": {dcr.ClientID}}
+	tokenResp, err := httpClient.Post(serverURL+"/oauth/token", "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, tokenResp.StatusCode)
+	var tokens struct {
+		Access string `json:"access_token"`
+	}
+	require.NoError(t, json.NewDecoder(tokenResp.Body).Decode(&tokens))
+	tokenResp.Body.Close()
+	require.NotEmpty(t, tokens.Access)
+
+	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "dcr-oauth-test", Version: "1.0.0"}, nil)
+	transport := &mcp.StreamableClientTransport{Endpoint: serverURL + "/mcp", HTTPClient: &http.Client{Transport: mcpBearerTransport{base: http.DefaultTransport, token: tokens.Access}}, DisableStandaloneSSE: true}
+	session, err := mcpClient.Connect(ctx, transport, nil)
+	require.NoError(t, err)
+	defer session.Close()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "search_threads", Arguments: map[string]any{"limit": 1}})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	require.Contains(t, result.Content[0].(*mcp.TextContent).Text, "totalCount")
 }

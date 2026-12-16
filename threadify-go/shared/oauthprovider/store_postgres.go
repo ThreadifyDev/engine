@@ -8,8 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"strings"
 	"time"
 
@@ -573,31 +571,10 @@ func (s *PostgresStore) AccessGrant(ctx context.Context, rawToken string) (strin
 func validRedirects(values []string) bool {
 	seen := make(map[string]bool, len(values))
 	for _, raw := range values {
-		if seen[raw] || !isValidRedirectURI(raw) {
+		if seen[raw] || !oauthserver.ValidateRedirectURI(raw, true) {
 			return false
 		}
 		seen[raw] = true
 	}
 	return len(seen) > 0
-}
-
-func isValidRedirectURI(raw string) bool {
-	if raw == "" || strings.TrimSpace(raw) != raw {
-		return false
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" || parsed.Opaque != "" || parsed.User != nil || parsed.Fragment != "" {
-		return false
-	}
-	if parsed.Scheme == "https" {
-		return true
-	}
-	return parsed.Scheme == "http" && isLoopbackHost(parsed.Hostname())
-}
-
-func isLoopbackHost(host string) bool {
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
-	}
-	return host == "localhost"
 }

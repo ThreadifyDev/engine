@@ -1,6 +1,6 @@
 ---
 name: rulebook-design
-description: Create, revise, review, or explain a Threadify TypeScript code rulebook (@threadify/rules) using observed workflow evidence and the connected frontend editor.
+description: Create, revise, review, or explain a Threadify TypeScript code rulebook (@threadify/rules) using observed workflow evidence and the user's intent.
 ---
 
 # Threadify rulebook design
@@ -11,7 +11,8 @@ deterministically inside an isolated JavaScript sandbox.
 
 ## Gathering evidence
 
-1. Call `get_page_context` first to recover the current page and draft revision.
+1. In the browser, call `get_page_context` first to recover the current page. Read
+   `get_chat_drafts` to recover a draft already shown in this chat.
 2. For an existing thread or rulebook, recover its identity with
    `get_page_context` or a typed search, then read it with `get_thread` or
    `get_rulebook`. Do not silently choose an unrelated recent thread as the

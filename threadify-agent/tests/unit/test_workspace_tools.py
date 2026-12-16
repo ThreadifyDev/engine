@@ -14,7 +14,7 @@ def test_workspace_tools_are_discovered_and_client_stubs_are_not_server_actions(
     for name in (
         "get_page_context", "get_engine_settings", "navigate_ui",
         "preview_draft", "get_chat_drafts", "ask_question",
-        "repo_list_files", "repo_search", "repo_read_file", "read_pdf", "test_rulebook_draft", "propose_rulebook",
+        "repo_list_files", "repo_search", "repo_read_file", "read_pdf", "fetch_url", "test_rulebook_draft", "propose_rulebook",
     ):
         assert getattr(tools[name], "__harnest_client_tool__", False)
 

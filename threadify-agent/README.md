@@ -26,7 +26,7 @@ page context, or model messages. The browser does not handle bearer tokens.
 
 | Tools | Capability |
 | --- | --- |
-| `get_page_context` | Read the current route, resource identifiers, supported local editor drafts, and connected page data when page context is enabled. Settings → Engine includes the saved URL; rendered text and unsaved edits are unavailable. |
+| `get_page_context` | Read the current route, resource identifiers, and connected page data when page context is enabled. Settings → Engine includes the saved URL; rendered text and unsaved edits are unavailable. |
 | `get_engine_settings` | Read the saved public Engine URL from the authenticated Settings API; it cannot read unsaved form edits. |
 | `navigate_ui` | Navigate to allowlisted Threadify screens and selected resources. |
 | `preview_draft`, `get_chat_drafts` | Compile rulebook/profile definitions and show editable React preview cards inside chat; recover manual edits before revising. No resource is saved. |
@@ -35,11 +35,13 @@ page context, or model messages. The browser does not handle bearer tokens.
 | `search_threads`, `get_oldest_thread`, `get_thread`, `get_rulebook_violations` | Inspect observed execution and validation failures. |
 | `list_entity_profile_types`, `list_entity_profiles`, `get_entity_profile` | Discover profile types and inspect entities. |
 | `get_developer_reference` | Read current public SDK and CLI guides from fixed official source paths for language-specific code and commands. |
+| `fetch_url` *(CLI only)* | Perform a read-only local HTTP `GET` from the user's machine for exact `http://`/`https://` URLs sent in the user's own messages (no auth headers, no automatic redirects, 32 KiB body cap). |
 
 Server tools use fixed GraphQL documents or REST paths; they do not expose arbitrary
 queries or mutations. Frontend tools use an allowlist of shared handlers, not DOM
-selectors or arbitrary JavaScript. Concurrent manual edits invalidate stale agent
-writes and preview results. Saving uses the existing user-operated rulebook button.
+selectors or arbitrary JavaScript. Each preview adds a new chat card and
+never overwrites an earlier one. Nothing is saved from the browser: copy approved
+drafts into your repository and sync them with the CLI.
 
 ### Process onboarding and rulebook design
 

@@ -13,8 +13,8 @@ root_agent = Agent(
     # retain normal catalog discovery through list_skills and load_skill.
     skill_selection=DecisionSkillSelector(max_skills=1),
     description=(
-        "The universal Threadify workspace agent. Coordinates parallel process "
-        "analysis and resource specialists, designs business processes, and "
-        "investigates authenticated execution data."
+        "The universal Threadify agent. Maps business processes in chat, drafts "
+        "rulebooks and entity profiles for review, and investigates "
+        "authenticated execution data."
     ),
 )

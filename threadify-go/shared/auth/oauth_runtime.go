@@ -43,23 +43,38 @@ func (s *BrowserService) OAuthServer(ctx context.Context, loader *rbac.Loader, p
 	if err != nil {
 		return nil, err
 	}
-	server := &oauthprovider.HTTPServer{Service: service, Store: store, Policy: policy, PublicURL: publicURL, AllowRequest: s.allowAuthRequest,
-		Browser: func(r *http.Request) (oauthprovider.BrowserActor, error) {
-			cookie := oneBrowserCookie(r, s.cookieName(r, "session"))
-			if cookie == "" || r.Header.Get("Authorization") != "" || r.Header.Get("X-API-Key") != "" {
-				return oauthprovider.BrowserActor{}, ErrBrowserAuth
-			}
-			claims, err := s.Authenticate(r.Context(), cookie)
-			if err != nil || claims.PrincipalType != "user" {
-				return oauthprovider.BrowserActor{}, ErrBrowserAuth
-			}
-			return oauthprovider.BrowserActor{UserID: claims.UserID, CredentialHash: browserHash(cookie), Admin: actorHasPermission(claims, "oauth_client.manage"), Roles: claims.Roles}, nil
-		},
-		SameOrigin: s.sameOrigin,
-		ValidCSRF:  func(r *http.Request) bool { return s.validCSRF(r, oneBrowserCookie(r, s.cookieName(r, "session"))) },
+	if err := service.ConfigureDynamicRegistration(oauthprovider.DynamicRegistrationConfig()); err != nil {
+		return nil, err
+	}
+	server := &oauthprovider.HTTPServer{
+		Service:      service,
+		Store:        store,
+		Policy:       policy,
+		PublicURL:    publicURL,
+		AllowRequest: s.allowAuthRequest,
+		Browser:      s.resolveOAuthBrowserActor,
+		SameOrigin:   s.sameOrigin,
+		ValidCSRF:    func(r *http.Request) bool { return s.validCSRF(r, oneBrowserCookie(r, s.cookieName(r, "session"))) },
 	}
 	currentOAuth.Store(&oauthRuntime{store: store, policy: policy})
 	return server.Wrap(next), nil
+}
+
+func (s *BrowserService) resolveOAuthBrowserActor(r *http.Request) (oauthprovider.BrowserActor, error) {
+	cookie := oneBrowserCookie(r, s.cookieName(r, "session"))
+	if cookie == "" || r.Header.Get("Authorization") != "" || r.Header.Get("X-API-Key") != "" {
+		return oauthprovider.BrowserActor{}, ErrBrowserAuth
+	}
+	claims, err := s.Authenticate(r.Context(), cookie)
+	if err != nil || claims.PrincipalType != "user" {
+		return oauthprovider.BrowserActor{}, ErrBrowserAuth
+	}
+	return oauthprovider.BrowserActor{
+		UserID:         claims.UserID,
+		CredentialHash: browserHash(cookie),
+		Admin:          actorHasPermission(claims, "oauth_client.manage"),
+		Roles:          claims.Roles,
+	}, nil
 }
 
 // VerifyOAuthAccess resolves a live token row and current user membership in 1 SQL query.

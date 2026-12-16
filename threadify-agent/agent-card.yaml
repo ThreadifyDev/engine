@@ -27,7 +27,7 @@ skills:
       - Why did thread 5d724fa5-1234-5678-9abc-def012345678 fail?
   - id: design-rulebook
     name: Design a Threadify rulebook
-    description: Drafts TypeScript code rulebooks in the connected Threadify editor.
+    description: Drafts and compiles TypeScript rulebooks for the user to review and keep in their repository.
     tags: [threadify, rulebooks, typescript, design]
     examples:
       - Create a rulebook from thread 5d724fa5-1234-5678-9abc-def012345678.
