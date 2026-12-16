@@ -10,8 +10,7 @@ From `threadify-go/`:
 - Everything (engine + archiver + shared): `make test-all`
 
 The gateway has its own tests in the private web services repository. Engine
-management coverage remains in `tests/e2e`; the retired management Web API suite
-has been removed.
+management coverage lives in `tests/e2e`.
 
 ## Generate GoMock mocks
 

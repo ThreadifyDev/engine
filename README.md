@@ -54,7 +54,7 @@ postgres:
   url: "$POSTGRES_URL"
 ```
 
-Values starting with `$` are read from the environment. Thread integrity signing keys (hybrid `Ed25519 + ML-DSA-65` post-quantum keys) are generated automatically in PostgreSQL on first boot; optionally set `THREADIFY_SIGNING_MASTER_KEY` to encrypt private key seeds at rest. Use top-level `license_key` and `server.browser_origin` (the legacy `registry:` config keys have been removed).
+Values starting with `$` are read from the environment. Thread integrity signing keys (hybrid `Ed25519 + ML-DSA-65` post-quantum keys) are generated automatically in PostgreSQL on first boot; optionally set `THREADIFY_SIGNING_MASTER_KEY` to encrypt private key seeds at rest. Set top-level `license_key` and `server.browser_origin`.
 
 ### 4. Start
 

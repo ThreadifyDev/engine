@@ -33,8 +33,7 @@ to supply your license and PostgreSQL settings (signing keys are auto-generated 
 ```
 
 See [SELF_HOSTING.md](SELF_HOSTING.md) for configuration, persistent storage,
-external-broker deployments, container commands, and migration from a separate
-engine and archiver.
+external-broker deployments, and container commands.
 
 To build from source instead:
 
@@ -46,8 +45,8 @@ make build
 
 The binary embeds RBAC definitions and the GraphQL schema. It does
 not need a checkout or Node runtime at deployment. `--mode combined` is the
-normal single-process mode; `--mode engine` and `--mode writer` retain split
-operation with an external broker.
+default single-process mode; `--mode engine` and `--mode writer` support split
+deployments backed by an external NATS broker.
 
 ## CLI
 

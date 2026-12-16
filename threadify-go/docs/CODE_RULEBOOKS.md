@@ -84,10 +84,10 @@ The engine parses the compiled check with `tdewolff/parse` to identify
 triggers, next targets, thread lookups and dependency groups. It groups
 literal `require` calls when a negated condition guards a denial or violation
 and the observed calls match JavaScript's evaluation order. Dynamic names,
-ambiguous expressions and older records keep the flat list. JavaScript
-continues to decide the outcome.
+ambiguous expressions, and ungrouped records appear as a flat list. JavaScript
+always decides the outcome.
 
-**Migration** — A standalone `require.succeeded("Payment")` records a lookup
+**Note** — A standalone `require.succeeded("Payment")` records a lookup
 without enforcing a decision. To block work, call `deny` in a `before` check
 and ask for permission before starting. To flag a reported step, call
 `violate` in an `on` check. Return early to skip any later actions.
@@ -254,8 +254,8 @@ permission: `rulebook.read.*` for reads, `rulebook.update.*` for writes.
 | `DELETE /v1/rulebooks/:id` | Delete a rulebook (returns `409 rulebook_has_importers` if active importers exist) |
 | `DELETE /v1/rulebooks/:id/versions/:version` | Delete one version (returns `409 rulebook_has_importers` if pinned by an active importer or live while an active importer follows live) |
 
-The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-process
-(no Node.js required) and provides:
+The `threadify` CLI embeds `esbuild` in-process (no Node.js required) and
+provides:
 - `threadify rule setup` — downloads `.threadify/rules.d.ts` and starter `.threadify/tsconfig.json`
 - `threadify rule pull [name] [--version N]` — downloads `.rulebook.ts` files and updates `.threadify/rulebooks.lock.json`
 - `threadify rule diff [file | name@v1 name@v2] [--against N]` — git-style unified diff plus rule/import summary

@@ -1,8 +1,8 @@
 # Self-hosting Threadify
 
 `threadify` runs the engine, an embedded NATS JetStream broker, and PostgreSQL
-persistence workers in one process. PostgreSQL holds both live run state and
-durable history; no Redis or Valkey server is required.
+persistence workers in one process. PostgreSQL is the sole external database,
+holding both live run state and durable history.
 The dashboard is embedded in release binaries and served on the Engine port.
 Fused Registry provisions
 the licensed account and supplies Threadify bandwidth, rate, and entity-profile
@@ -206,11 +206,11 @@ Edit the deployed configuration before starting:
   `data/jetstream` beside its resolved executable, independent of the working
   directory. The directory is created at startup and must be writable by the
   service user. An explicit absolute `nats.store_dir` overrides this location.
-- Set `POSTGRES_URL`. Live thread state, execution waits, and durable history
-  are stored in PostgreSQL; no Redis or Valkey server is required.
+- Set `POSTGRES_URL`. PostgreSQL stores live thread state, execution waits, and
+  durable history.
 - Set `THREADIFY_BROWSER_ORIGIN` to the exact public UI origin (for example,
-  `https://threadify.example.com`). Browser sign-in uses Fused Registry identity;
-  Supabase and JWKS settings are no longer required. See [browser authentication](docs/BROWSER_AUTH.md).
+  `https://threadify.example.com`). Browser sign-in uses Fused Registry identity.
+  See [browser authentication](docs/BROWSER_AUTH.md).
 - Thread integrity verification requires no manual signing secret. On first
   startup, the Engine automatically generates a hybrid post-quantum
   **Ed25519 + ML-DSA-65** signing keypair stored in PostgreSQL and publishes its
@@ -221,8 +221,8 @@ Edit the deployed configuration before starting:
 - Set `THREADIFY_LICENSE_KEY` to a license provisioned for Threadify (or both
   products). The production Registry URL is built in; `THREADIFY_REGISTRY_URL`
   is an optional local-testing override.
-  The same key may also be used by Fused Engine. Local billing configuration is
-  unnecessary; Registry limits remain in memory.
+  The same key may also be used by Fused Engine. Registry supplies allowance
+  limits in memory, with no local billing configuration required.
 - Review HTTP host and port. The standard configuration has no CORS or local
   rate-limit fields; the incoming request allowance comes from Registry.
   The Engine serves its bundled dashboard and API routes on the same listener.
@@ -238,13 +238,11 @@ Start from any working directory using an absolute config path:
 "$HOME/threadify/threadify" --config "$HOME/threadify/config/config.yaml"
 ```
 
-Or set `CONFIG_PATH` to that file and launch the binary. Registry supplies the
-plan allowances; `subscription.yaml` is no longer loaded or required. Existing
-copies can be removed.
-The engine uses its existing schema initialization on startup, so its PostgreSQL
-role needs the required DDL permissions. Account/company records, API keys, and
-product access comes from Fused Registry. The handshake reconciles the local
-company; user authentication still uses the configured identity provider.
+Or set `CONFIG_PATH` to that file and launch the binary. The engine initializes
+its PostgreSQL schema on startup, so its PostgreSQL role needs the required DDL
+permissions. Account/company records, plan allowances, and product access come
+from Fused Registry; the handshake reconciles the local company, and user
+authentication uses the Fused Registry identity flow.
 
 ## Runtime modes
 
@@ -262,8 +260,9 @@ embedded brokers do not share messages.
 `nats.mode: embedded` uses an in-process connection and exposes no NATS TCP port.
 Keep its storage directory on a persistent volume that is writable by the process
 and dedicated to one broker instance. An explicit `nats.mode: external` connects
-to `nats.url`. Embedded mode is the default; deployments using an existing broker
-must select external mode explicitly, even when a NATS URL is already present.
+to `nats.url`. Embedded mode is the default; setting `nats.url` alone does not
+switch modes—set `nats.mode: external` explicitly to connect to an external
+broker.
 
 Use external NATS when running multiple engine replicas or splitting engine and
 writer processes. Configure every participant to use the same broker and compatible
@@ -278,7 +277,7 @@ nats:
 ```
 
 The remaining NATS settings use built-in defaults. Supply broker authentication
-and transport protection through your deployment's existing NATS configuration.
+and transport protection through your deployment's NATS configuration.
 Do not point multiple embedded processes at the same JetStream directory.
 
 ## Profile decisions in rulebooks
@@ -295,16 +294,16 @@ after changing the setting.
 
 ## Durability and capacity
 
-Persistence remains asynchronous: a queued write may not yet be visible in
+Persistence is asynchronous: a queued write may not yet be visible in
 PostgreSQL. Archival streams retain pending messages until their durable consumer
 acknowledges successful processing. The default archival maximum age is zero, so
 pending writes do not expire during an extended database outage. Retries can
-redeliver messages. Existing writer deduplication and billing semantics are
-unchanged; this release does not provide exactly-once persistence or billing.
-Some existing publication paths run after the response or log publication errors
-without failing the operation. Consequently, an API success is not a universal
-guarantee that its archival event has reached JetStream, and a process crash or
-full queue before publication can still lose that archival event.
+redeliver messages, and writers apply deduplication on redelivery, but
+persistence and billing are not exactly-once.
+Some publication paths run after the response or log publication errors without
+failing the operation. Consequently, an API success does not guarantee that its
+archival event has reached JetStream, and a process crash or full queue before
+publication can lose that archival event.
 
 The template limits each archival stream to 1 GiB and the embedded broker's total
 file storage to 8 GiB, with a 64 MiB broker memory budget. These are separate
@@ -320,33 +319,6 @@ Use normal SIGTERM/SIGINT shutdown and allow the configured service/container st
 grace period to cover draining. Unacknowledged work remains in JetStream for
 redelivery after restart. Retain and back up the broker volume alongside the
 PostgreSQL database (which stores the `signing_keys` table) and `THREADIFY_SIGNING_MASTER_KEY` if configured.
-
-## Upgrading an existing engine and writer deployment
-
-Keep a copy of the old deployment configuration and preserve the original NATS
-persistent store. This release uses work-queue retention for archival streams and
-reuses the existing durable consumer names; it does not silently delete or recreate
-incompatible existing streams. A stream with the old limits retention policy needs
-an explicit migration before this release can use it.
-
-For a move to a fresh embedded broker:
-
-1. Stop new requests and all producers that publish to the old archival streams.
-2. Leave the existing writer running until all pending and in-flight messages have
-   been acknowledged and expected data is present in PostgreSQL. Inspect all
-   archival streams and the separate step-state consumer, not just one queue.
-3. Stop the old engine and writer cleanly. Preserve the original broker storage
-   and configuration for recovery; do not copy raw JetStream files into a live
-   embedded store or delete the old store as part of rollout.
-4. Start the combined binary with a new, empty, persistent embedded store and the
-   same PostgreSQL connection, then verify health and persistence before
-   reopening traffic.
-
-If any old queue cannot drain, keep the old writer/broker available and resolve
-that backlog before cutting over. For an external-broker upgrade, arrange an
-explicit, verified stream migration after draining; the binary refuses an
-incompatible retention policy instead of performing a destructive migration.
-Do not run old and new consumers against an incompatible stream configuration.
 
 ## Container deployment
 
@@ -369,8 +341,8 @@ docker run --name threadify --stop-timeout 60 \
 The release image sets `NATS_STORE_DIR=/data/jetstream` for its mounted volume. The
 configuration directory only needs `config.yaml`.
 External service addresses must be reachable from the container; `localhost`
-inside it refers to the container itself. Existing Compose deployments that mount
-configuration for an external broker must explicitly set `nats.mode: external`.
+inside it refers to the container itself. Container and Compose deployments
+using an external broker must explicitly set `nats.mode: external`.
 
 Check a running installation with the same configuration/environment:
 
@@ -381,8 +353,7 @@ docker exec threadify /app/threadify --healthcheck
 
 The healthcheck command exits nonzero when the service is unavailable. Container
 healthchecks use `CONFIG_PATH=/app/config/config.yaml`. Upgrading the binary also
-upgrades the dashboard. The dashboard calls Engine management routes directly;
-no separate Web API is required.
+upgrades the dashboard, which calls Engine management routes directly.
 
 ## Optional AI agent
 
@@ -431,7 +402,7 @@ Registry handlers; never point this test at a production Registry.
 
 ## Billing integration
 
-Fused Registry owns product access and live allowances. Threadify uses its dedicated handshake, heartbeat, and signed usage-report endpoints. The limits are never persisted in the local database; account binding, stable installation identity, usage counters, and the reporting outbox are durable. Local payment processing stays disabled. See [Registry integration](docs/REGISTRY_INTEGRATION.md) for setup, migration, and enforcement semantics.
+Fused Registry owns product access, billing, and live allowances. Threadify uses its dedicated handshake, heartbeat, and signed usage-report endpoints. Limits are held in memory rather than persisted in the local database, while account binding, stable installation identity, usage counters, and the reporting outbox are durable. See [Registry integration](docs/REGISTRY_INTEGRATION.md) for setup and enforcement semantics.
 
 ## Build resource use
 

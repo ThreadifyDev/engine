@@ -23,8 +23,8 @@ THREADIFY_LIVE_DIR=/absolute/path/to/local-instance make test-e2e-live
 ```
 
 The directory must contain the instance's `config.yaml`, including a direct local
-PostgreSQL connection URL and `server.host: 127.0.0.1`. This mode creates a separate
-test company, temporary service-account key, and test credit balance. It preserves
+PostgreSQL connection URL and `server.host: 127.0.0.1`. This mode uses the
+configured company and creates a temporary service-account key. It preserves
 test records for inspection, revokes the temporary key, and writes
 `job-verification.json`. The target instance remains running.
 
@@ -33,10 +33,9 @@ The tests in `e2e/` check:
 - Combined-process health, authenticated rulebook creation/read, invalid and duplicate rulebooks.
 - Rulebook-backed thread execution through entry and terminal steps, with PostgreSQL and GraphQL assertions.
 - Automatic entity profile creation from thread references and reuse of the same profile.
-- OTLP protobuf ingestion, trace-to-thread and span-to-step conversion, producer timestamps,
-  references, context, error status, span events, replay deduplication, and partial rejection of invalid spans.
+- Keyed thread correlation (`threadKey`), multi-system joining, and Python/Go SDK parity.
 
-Identity, test credits, and entity **type configuration** are seeded as fixtures.
+Identity and entity **type configuration** are seeded as fixtures.
 Rulebooks, threads, events, and entity **profiles** are produced through the engine.
 The management E2E test also publishes a profile through `POST /v1/profiles/sync`
 and reads its Overview through the `entityProfileView` GraphQL query.
@@ -75,18 +74,18 @@ go tool cover -html=coverage.out
 ### Run Tests for Specific Package
 ```bash
 # Test services only
-go test ./internal/services/...
-
-# Test queue only
-go test ./internal/queue/...
+go test ./internal/service/...
 
 # Test handlers only
 go test ./internal/handlers/...
+
+# Test auth and sessions (from threadify-go/shared)
+go test ./auth/...
 ```
 
 ### Run Specific Test
 ```bash
-go test ./internal/services -run TestAuthService_CreateToken
+go test ./internal/handlers -run TestSDKRPC
 ```
 
 ### Run Tests in Verbose Mode
@@ -100,42 +99,37 @@ Tests are organized alongside the code they test, following Go conventions:
 
 ```
 internal/
-├── services/
-│   ├── auth.go
-│   ├── auth_test.go          # Tests for auth service
+├── service/
 │   ├── thread.go
-│   ├── thread_test.go        # Tests for thread service
-│   └── rulebook.go
-├── queue/
-│   ├── client_queue.go
-│   └── client_queue_test.go  # Tests for client queue
+│   ├── thread_lifecycle_test.go  # Tests for thread service lifecycle
+│   ├── code_rulebooks.go
+│   └── code_rulebooks_test.go    # Tests for code rulebook evaluation
 └── handlers/
     ├── rulebooks.go
-    └── sdk_rpc.go
+    ├── rulebooks_test.go         # Tests for rulebook handlers
+    ├── sdk_rpc.go
+    ├── sdk_rpc_test.go           # Tests for gRPC SDK handler
+    ├── thread.go
+    └── thread_test.go            # Tests for thread RPC handlers
 ```
 
 ## Test Coverage
 
 ### Current Test Files
 
-1. **`internal/services/auth_test.go`**
-   - Tests JWT token creation
-   - Tests token verification
-   - Tests token expiration
-   - Tests invalid tokens
-
-2. **`internal/services/thread_test.go`**
+1. **`internal/handlers/sdk_rpc_test.go` and `internal/handlers/thread_test.go`**
    - Tests gRPC SDK connection handling
-   - Tests thread lifecycle (connect, start, record, close)
+   - Tests thread lifecycle (`connect`, `startThread`, `recordThreadEvent`, `closeThread`)
    - Tests authentication requirements
    - Tests error handling
 
-3. **`internal/queue/client_queue_test.go`**
-   - Tests client addition to queue
-   - Tests client retrieval
-   - Tests client removal
-   - Tests TTL configuration
-   - Tests JSON serialization/deserialization
+2. **`internal/service/thread_lifecycle_test.go` and `internal/service/code_rulebooks_test.go`**
+   - Tests thread completion and graceful shutdown behavior
+   - Tests code rulebook version resolution, evaluation, and verdicts
+
+3. **`shared/auth/` (`browser_test.go`, `users_test.go`, `cli_login_test.go`)**
+   - Tests browser session cookies, CSRF protection, and API-key exchange
+   - Tests Engine-owned user invitations, role/status lifecycle, and CLI login
 
 ## Writing Tests
 

@@ -10,7 +10,9 @@ isolation, same-origin cookie sign-in, authenticated GraphQL and CSRF rejection.
 It also exercises profile-type configuration, profile/company updates, API keys,
 service accounts, immediate key revocation, and management permission checks. Job tests verify that company users can
 open rulebooks created by a different service identity.
-Frontend route matching and session clients are also tested in `web/tests`.
+Frontend route matching and session clients are also tested in `web/tests`, and
+Registry email/SSO assertions, user lifecycle, and concurrent polling are
+tested with isolated PostgreSQL schemas in `shared/auth`.
 
 
 Disposable top-level scenarios run concurrently, with separate services and data.
@@ -37,7 +39,8 @@ separate expiring API keys and independent gRPC connections. It covers:
 
 `TestStandaloneMultiSystemJoin` uses rulebook-free threads. It does
 not simulate separate OS processes, cross-company access, or distributed OTEL
-context propagation. Rulebook and OTEL coverage lives in `TestStandaloneJobs`.
+context propagation. Rulebook and `threadKey` coverage lives in
+`TestStandaloneJobs` and `TestCodeRulebooksEndToEnd`.
 
 For an existing **local** combined engine, set `THREADIFY_LIVE_DIR` to its config
 directory instead. `THREADIFY_E2E_COMPANY_ID` optionally selects an existing test
@@ -55,31 +58,6 @@ go test ./internal/archiver -run '^TestWriteThreadAccess_RepeatedJoins$' -v
 
 That regression creates and drops a private schema. It checks duplicate updates,
 multiple threads/participants, latest-state preservation and batch retries.
-
-## Browser sessions across Engine and Web API
-
-Run the compiled Engine and external Web API with the same local database,
-license, installation and `server.browser_origin`, then run:
-
-```sh
-THREADIFY_LIVE_DIR=/absolute/path/to/local/config-directory \
-THREADIFY_E2E_WEB_API_URL=http://127.0.0.1:3003 \
-go test ./e2e -run '^TestBrowserAuthentication$' -v -count=1
-```
-
-The test creates a temporary human principal and key, exchanges the key for a
-cookie session, then reads Engine GraphQL/rulebooks and Web API profile/type
-configuration. It checks missing CSRF rejection, retired password endpoints,
-logout and source-key revocation across both services, and removes its fixtures.
-Its `EngineUserLifecycle` subtest creates and lists invitations through the Engine,
-changes roles, cancels invitations, checks that first activation cannot be forced,
-and verifies suspension/reactivation/archival of an existing member against both
-services using a personal key. The legacy Web API team route must return 410.
-The `EnginePublicURL` subtest saves and reads a public URL, checks proxy-prefixed
-endpoints and CSRF/invalid-URL rejection, then restores the original setting.
-Both service URLs must be loopback. It skips when the Web API URL is omitted.
-Registry email/SSO assertions and concurrent polling are tested separately with
-isolated PostgreSQL schemas in `shared/auth`; those checks run in Engine CI.
 
 ## Management CLI
 
@@ -119,19 +97,3 @@ checkout through `PYTHONPATH`, and skips when either SDK executable setting is
 missing. The same disposable PostgreSQL and Registry fixture used by the
 other standalone tests is required. The parent repository must have its SDK
 submodules checked out at revisions containing the parity clients.
-
-## Engine-managed OTLP filters
-
-From `threadify-go/tests`, using freshly built Engine and CLI binaries:
-
-```sh
-THREADIFY_E2E_BINARY=/absolute/path/to/threadify \
-THREADIFY_E2E_CLI_BINARY=/absolute/path/to/threadify \
-go test ./e2e -run '^TestStandaloneJobs$/^ingestion_filters$' -v -count=1 -timeout=4m
-```
-
-This disposable-only scenario saves and previews rules through the CLI, checks
-stale-save rejection, exports mixed and wholly excluded Protobuf batches, verifies
-that excluded traces create no threads, confirms SDK gRPC events bypass the
-rules, and disables filtering to ingest a previously excluded trace. It never
-changes ingestion policy on a `THREADIFY_LIVE_DIR` target.

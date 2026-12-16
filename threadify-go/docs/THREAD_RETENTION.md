@@ -10,7 +10,7 @@ deployment, the writer process performs cleanup.
 The writer checks at startup and every minute. Each pass deletes at most 1,000
 threads in batches of 100. It selects only completed, cancelled, closed, or
 failed threads whose terminal state was archived before the configured period.
-For threads archived before this field existed, the Engine uses `updated_at`.
+For threads without a recorded completion timestamp, the Engine uses `updated_at`.
 Active threads remain. Deleting a thread also
 removes its archived activities, access grants, references, step states,
 validation results, notifications, substeps, and live-state rows. A compact

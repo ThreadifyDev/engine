@@ -2,8 +2,7 @@
 
 The JavaScript SDK package exports `@threadify/sdk/browser`. The browser connects
 directly to the Engine over gRPC-Web (`/threadify.v1.ThreadifyService/`) using
-a short-lived grant; it never receives a service API key. gRPC-Web is the sole
-browser transport, with no WebSocket fallback. See
+a short-lived grant; it never receives a service API key. See
 [SDK gRPC transport](grpc-sdk.md) for deployment details.
 
 Set `THREADIFY_BROWSER_ORIGINS` to the exact allowed application origins,

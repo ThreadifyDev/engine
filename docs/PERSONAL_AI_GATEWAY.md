@@ -145,7 +145,7 @@ container; use a reachable hostname for services elsewhere.
 - `model` is the gateway's exact model ID, including any namespace.
 - A personal `base_url` uses `auth: custom` by default. Personal gateways do not receive your Threadify license.
 - With no `api_key_env`, no bearer header is sent. With it, the variable must be nonempty.
-- YAML settings override legacy model environment settings when `THREADIFY_CONFIG_PATH` is set.
+- YAML settings override standalone model environment variables when `THREADIFY_CONFIG_PATH` is set.
 - Invalid configuration fails without switching providers. Redirects and environment HTTP proxies are disabled.
 - Gateway configuration alone does not enable the agent. Select local or external mode above.
 

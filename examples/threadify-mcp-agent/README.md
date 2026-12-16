@@ -30,13 +30,13 @@ The model endpoint is OpenAI-compatible; the example URL above is Ollama's
 OpenAI-compatible endpoint. Select your own available model. A remote model
 provider receives questions and returned telemetry; choose a local model if
 those should stay local. Session/checkpoint storage is in memory and resets
-when the agent stops. No Threadify Web API or UI is needed.
+when the agent stops. Connects directly to the Engine's `/mcp` endpoint.
 
 Ask “Find failed threads and explain their recorded errors,” “Inspect thread
 <UUID> and cite its steps,” or “Show delivery health for customer <reference>.”
 The agent exposes only `search_threads`, `get_thread`, `get_entity_profile`,
-and `get_rulebook_violations`, prefixed with `threadify`. The engine still
-enforces the API key's permissions.
+and `get_rulebook_violations`, prefixed with `threadify`. The engine enforces
+the API key's permissions.
 
 ## Create the connection using Harnest
 
@@ -89,7 +89,7 @@ optional local JSON output path to retain the answer and tool names. Treat that
 file as telemetry data. All five tests passed against the local engine using the
 configured Ollama-compatible model endpoint.
 
-## Test real agent traces against the updated Engine
+## Test real agent traces against the Engine
 
 The opt-in Engine binary test can run this agent with its configured model,
 make real `get_thread` MCP calls against synthetic fixture data, and verify
