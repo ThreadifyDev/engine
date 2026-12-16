@@ -1,23 +1,40 @@
 import { Link } from 'react-router';
-import { Code2, ExternalLink, Plug, Sparkles } from 'lucide-react';
-import { AgentSkillGuide, GettingStartedCard, GettingStartedGrid } from '~/components/GettingStartedGuide';
+import { Code2, ExternalLink, Plug } from 'lucide-react';
+import AgentSetupOptions from '~/components/AgentSetupOptions';
+import { GettingStartedCard, GettingStartedGrid } from '~/components/GettingStartedGuide';
 import ThreadsSdkGuide from './ThreadsSdkGuide';
 
 export default function ThreadsGettingStarted() {
   return (
     <div className="rounded-2xl border-[3px] border-ink bg-white shadow-md">
       <GettingStartedGrid
+        columns={2}
         title="Record your first thread"
         description="No threads have been recorded in this workspace yet. Pick how you want to start sending workflow runs."
       >
         <GettingStartedCard
           icon={Code2}
           title="Instrument with an SDK"
-          description="Connect with JS/TS, Python, or Go and emit your first workflow step."
+          description="Connect with JS/TS, Python, or Go. Get help from the CLI Agent or Threadify Skills."
           highlighted
-          expandLabel="Show SDK steps"
-          collapseLabel="Hide SDK steps"
-          expandedContent={<ThreadsSdkGuide embedded />}
+          expandLabel="Show setup options"
+          collapseLabel="Hide setup options"
+          expandedContent={
+            <AgentSetupOptions
+              embedded
+              task="threads"
+              skillNote={
+                <>
+                  Ask your coding agent to instrument your workflow. Get an API key in{' '}
+                  <Link to="/u/settings?tab=api-keys" className="font-bold text-ink underline underline-offset-2">
+                    Settings → API keys
+                  </Link>.
+                </>
+              }
+            >
+              <ThreadsSdkGuide embedded />
+            </AgentSetupOptions>
+          }
         />
         <GettingStartedCard
           icon={Plug}
@@ -41,27 +58,6 @@ export default function ThreadsGettingStarted() {
                 Docs <ExternalLink className="h-3 w-3" />
               </a>
             </div>
-          }
-        />
-        <GettingStartedCard
-          icon={Sparkles}
-          title="Use an AI coding agent"
-          description="Install the Threadify skill so Claude Code, Codex, Cursor, or Copilot can instrument your app."
-          expandLabel="Show agent steps"
-          collapseLabel="Hide agent steps"
-          expandedContent={
-            <AgentSkillGuide
-              embedded
-              note={
-                <>
-                  Then ask your agent to instrument your workflow using an API key from{' '}
-                  <Link to="/u/settings?tab=api-keys" className="font-bold text-ink underline underline-offset-2">
-                    Settings → API keys
-                  </Link>
-                  .
-                </>
-              }
-            />
           }
         />
       </GettingStartedGrid>

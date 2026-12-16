@@ -1,7 +1,7 @@
 import { Link } from 'react-router';
 import { ExternalLink, GitBranch, Sparkles, Terminal } from 'lucide-react';
 import CopyableCommand from '~/components/CopyableCommand';
-import { AgentSkillGuide, GettingStartedCard, GettingStartedGrid } from '~/components/GettingStartedGuide';
+import { AgentSkillGuide, CliInstallLink, GettingStartedCard, GettingStartedGrid } from '~/components/GettingStartedGuide';
 import ProfileCliGuide from './ProfileCliGuide';
 
 export default function ProfileGettingStarted() {
@@ -59,14 +59,13 @@ export default function ProfileGettingStarted() {
         expandLabel="Show agent steps"
         collapseLabel="Hide agent steps"
         expandedContent={
-          <AgentSkillGuide
-            embedded
-            note={
-              <>
-                Then ask your agent to scaffold and backtest a <code className="font-mono">.profile.ts</code> file against your recorded threads.
-              </>
-            }
-          />
+          <div className="space-y-2 border-t border-stone-200 pt-4">
+            <CliInstallLink />
+            <AgentSkillGuide
+              compact
+              note={<>Then ask your agent to scaffold and backtest a <code className="font-mono">.profile.ts</code> file against your recorded threads.</>}
+            />
+          </div>
         }
       />
     </GettingStartedGrid>

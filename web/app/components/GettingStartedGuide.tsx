@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import { ChevronDown, ExternalLink, Sparkles, Terminal, type LucideIcon } from 'lucide-react';
+import { ChevronDown, ExternalLink, Terminal, type LucideIcon } from 'lucide-react';
 import CopyableCommand from '~/components/CopyableCommand';
 
 export const CLI_INSTALL_URL = 'https://docs.threadify.dev/cli#install';
@@ -11,17 +11,19 @@ export function GettingStartedGrid({
   description,
   children,
   className = 'p-5 sm:p-6',
+  columns = 3,
 }: {
   title?: string;
   description?: string;
   children: ReactNode;
   className?: string;
+  columns?: 2 | 3;
 }) {
   return (
     <div className={className}>
       {title && <h3 className="text-xl font-semibold text-ink">{title}</h3>}
       {description && <p className="mt-1.5 text-sm leading-6 text-stone-600">{description}</p>}
-      <div className={`${title || description ? 'mt-5 ' : ''}grid items-start gap-4 lg:grid-cols-3`}>
+      <div className={`${title || description ? 'mt-5 ' : ''}grid items-start gap-4 ${columns === 2 ? 'md:grid-cols-2' : 'lg:grid-cols-3'}`}>
         {children}
       </div>
     </div>
@@ -198,36 +200,14 @@ export function GuideDisclosure({
   );
 }
 
-export function AgentSkillGuide({
-  embedded = false,
-  note,
-}: {
-  embedded?: boolean;
-  note?: ReactNode;
-}) {
+export function AgentSkillGuide({ compact = false, note }: { compact?: boolean; note?: ReactNode }) {
   return (
-    <section
-      aria-label="Install the Threadify AI coding skill"
-      className={
-        embedded
-          ? 'min-w-0 border-t border-stone-200 pt-4'
-          : 'rounded-xl border-2 border-ink bg-cream p-5'
-      }
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {!embedded && (
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
-            <Sparkles className="h-4 w-4 text-emerald-700" />
-            Building with an AI coding agent?
-          </h3>
-        )}
-        <CliInstallLink />
-      </div>
-      <p className="mt-2 text-xs leading-5 text-stone-600">
-        Load the Threadify skill into Claude Code, Codex, Cursor, or Copilot:
+    <>
+      <p className="text-sm leading-5 text-stone-700">
+        Install Threadify Skills for Claude Code, Codex, Cursor, or Copilot.
       </p>
-      <CopyableCommand command={SKILL_INSTALL_COMMAND} compact={embedded} />
-      {note && <p className="mt-2 text-xs leading-5 text-stone-500">{note}</p>}
-    </section>
+      <CopyableCommand command={SKILL_INSTALL_COMMAND} compact={compact} />
+      {note && <p className="mt-2 text-xs leading-5 text-stone-600">{note}</p>}
+    </>
   );
 }

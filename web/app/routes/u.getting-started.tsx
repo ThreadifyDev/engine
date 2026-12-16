@@ -1,12 +1,10 @@
 import { useState, useEffect, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { Check, Copy, ExternalLink, Sparkles } from 'lucide-react';
+import { Check, Copy } from 'lucide-react';
 import { api } from '~/lib/api';
 import { getConfig } from '~/config.client';
-import CopyableCommand from '~/components/CopyableCommand';
-
-const SKILL_INSTALL_COMMAND = 'threadify skills install --agent all';
-const CLI_DOWNLOAD_URL = 'https://docs.threadify.dev/cli#install';
+import AgentSetupOptions from '~/components/AgentSetupOptions';
+import { useAgent } from '~/components/agent/agent-context';
 
 const LANGUAGE_META: Record<string, { label: string; filename: string; order: number }> = {
   javascript: { label: 'JavaScript', filename: 'index.mjs', order: 0 },
@@ -30,6 +28,7 @@ function orderedLanguages(samples: Record<string, string>): string[] {
 
 export default function GettingStarted() {
   const navigate = useNavigate();
+  const { isOpen: agentOpen } = useAgent();
   const [apiKey, setApiKey] = useState<string>('');
   const [hasApiKey, setHasApiKey] = useState(false);
   const [creatingKey, setCreatingKey] = useState(false);
@@ -151,7 +150,7 @@ export default function GettingStarted() {
   };
 
   return (
-    <div className="min-h-screen bg-cream">
+    <div className={`min-h-screen bg-cream ${agentOpen ? 'lg:pr-[360px] xl:pr-[420px]' : ''}`}>
       <div className="border-b border-stone-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
           <span className="text-sm font-semibold tracking-tight text-stone-900">Threadify</span>
@@ -214,108 +213,85 @@ export default function GettingStarted() {
                   )}
                 </button>
               </div>
-
-              {/* AI Agent Skill CLI Command */}
-              <div className="mt-6 border-t border-stone-200/80 pt-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 shrink-0 text-emerald-700" />
-                    <h3 className="text-sm font-semibold text-stone-950">Building with an AI-powered IDE?</h3>
-                  </div>
-                  <a
-                    href={CLI_DOWNLOAD_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-md border-2 border-ink bg-sun px-2 py-0.5 text-xs font-extrabold text-ink shadow-sm transition hover:bg-sun/85 press"
-                  >
-                    Need the CLI? Download it
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                </div>
-                <p className="mt-1.5 text-sm text-stone-500">
-                  Load the Threadify skill into Claude Code, Codex, Cursor, or Copilot:
-                </p>
-                <CopyableCommand command={SKILL_INSTALL_COMMAND} />
-              </div>
             </>
           )}
         </section>
 
+        <section aria-label="Workflow setup" className="mb-8 overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
+          <AgentSetupOptions task="onboarding" skillNote="Ask your coding agent to instrument your first workflow in your repo.">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-stone-50/80 px-4 py-3 sm:px-5">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
+                {loading ? (
+                  <div className="h-9 w-56 animate-pulse rounded-lg bg-stone-200/80" />
+                ) : (
+                  <div
+                    role="tablist"
+                    aria-label="SDK language"
+                    className="scrollbar-hide inline-flex min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded-lg border-2 border-ink bg-stone-100 p-1"
+                  >
+                    {languages.map((lang, index) => {
+                      const selected = activeLanguage === lang;
+                      return (
+                        <button
+                          key={lang}
+                          type="button"
+                          role="tab"
+                          aria-selected={selected}
+                          aria-controls="language-panel"
+                          tabIndex={selected ? 0 : -1}
+                          onClick={() => setSelectedLanguage(lang)}
+                          onKeyDown={event => handleLanguageKeyDown(event, index)}
+                          className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark focus-visible:ring-offset-1 ${
+                            selected
+                              ? 'bg-sun text-ink shadow-sm ring-2 ring-ink'
+                              : 'text-stone-600 hover:text-stone-950'
+                          }`}
+                        >
+                          {languageLabel(lang)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {!loading && LANGUAGE_META[activeLanguage]?.filename && (
+                  <span className="hidden font-mono text-xs text-stone-400 sm:inline">
+                    {LANGUAGE_META[activeLanguage].filename}
+                  </span>
+                )}
+              </div>
 
-        {/* Code Sample with Integrated Language Selector */}
-        <section aria-label="SDK quickstart code" className="mb-8 overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-stone-50/80 px-4 py-3 sm:px-5">
-            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
-              {loading ? (
-                <div className="h-9 w-56 animate-pulse rounded-lg bg-stone-200/80" />
-              ) : (
-                <div
-                  role="tablist"
-                  aria-label="SDK language"
-                  className="scrollbar-hide inline-flex min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded-lg border-2 border-ink bg-stone-100 p-1"
-                >
-                  {languages.map((lang, index) => {
-                    const selected = activeLanguage === lang;
-                    return (
-                      <button
-                        key={lang}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        aria-controls="language-panel"
-                        tabIndex={selected ? 0 : -1}
-                        onClick={() => setSelectedLanguage(lang)}
-                        onKeyDown={event => handleLanguageKeyDown(event, index)}
-                        className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark focus-visible:ring-offset-1 ${
-                          selected
-                            ? 'bg-sun text-ink shadow-sm ring-2 ring-ink'
-                            : 'text-stone-600 hover:text-stone-950'
-                        }`}
-                      >
-                        {languageLabel(lang)}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {!loading && LANGUAGE_META[activeLanguage]?.filename && (
-                <span className="hidden font-mono text-xs text-stone-400 sm:inline">
-                  {LANGUAGE_META[activeLanguage].filename}
-                </span>
-              )}
+              <button
+                type="button"
+                onClick={copyCode}
+                disabled={loading || !codeWithKey}
+                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm transition hover:bg-stone-50 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-50 press"
+              >
+                {copiedCode ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5 text-stone-500" /> Copy code
+                  </>
+                )}
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={copyCode}
-              disabled={loading || !codeWithKey}
-              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm transition hover:bg-stone-50 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-50 press"
-            >
-              {copiedCode ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
-                </>
+            <div id="language-panel" role="tabpanel" aria-label={`${languageLabel(activeLanguage)} SDK example`} className="overflow-x-auto bg-ink p-5 sm:p-6">
+              {loading ? (
+                <div className="space-y-2.5 py-2">
+                  <div className="h-4 w-2/3 animate-pulse rounded bg-stone-800" />
+                  <div className="h-4 w-5/6 animate-pulse rounded bg-stone-800" />
+                  <div className="h-4 w-1/2 animate-pulse rounded bg-stone-800" />
+                </div>
               ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5 text-stone-500" /> Copy code
-                </>
+                <pre className="font-mono text-[13px] leading-6 text-stone-100">
+                  <code>{codeWithKey}</code>
+                </pre>
               )}
-            </button>
-          </div>
-
-          <div id="language-panel" role="tabpanel" aria-label={`${languageLabel(activeLanguage)} SDK example`} className="overflow-x-auto bg-ink p-5 sm:p-6">
-            {loading ? (
-              <div className="space-y-2.5 py-2">
-                <div className="h-4 w-2/3 animate-pulse rounded bg-stone-800" />
-                <div className="h-4 w-5/6 animate-pulse rounded bg-stone-800" />
-                <div className="h-4 w-1/2 animate-pulse rounded bg-stone-800" />
-              </div>
-            ) : (
-              <pre className="font-mono text-[13px] leading-6 text-stone-100">
-                <code>{codeWithKey}</code>
-              </pre>
-            )}
-          </div>
+            </div>
+          </AgentSetupOptions>
         </section>
 
         {/* Check Instrumentation Button */}
@@ -330,7 +306,7 @@ export default function GettingStarted() {
           <p className="mt-4 text-sm text-gray-500">
             {!hasApiKey 
               ? 'Create an API key above to get started.'
-              : 'Run the code above to create your first thread, then click this button to continue.'
+              : 'Send your first thread from your app, then click this button to continue.'
             }
           </p>
         </div>

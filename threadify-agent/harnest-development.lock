@@ -1,5 +1,5 @@
 # harnest-runtime-lock: 1
-# harnest-input-sha256: 84880733a4105269eeb4e7353b13427cbc95a7427d1af9dbab13e08ace2195be
+# harnest-input-sha256: b07eed27bd6f7622b74ca71b5e7fe8218881e8bfe5a5238b0e1963d2e9af9c44
 a2a-sdk==1.4.1 \
     --hash=sha256:46b43ed5610e6aa5b6a927404d88ab1c3d90a366a222f6bf98210351c6834fa6 \
     --hash=sha256:8f08c76a6e2cab98c06aa3325f0f30a73f6c23eee7b7c573ad64083a4e912ff0
@@ -275,9 +275,9 @@ asyncpg==0.32.0 \
 attrs==26.1.0 \
     --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309 \
     --hash=sha256:d03ceb89cb322a8fd706d4fb91940737b6642aa36998fe130a9bc96c985eff32
-authlib==1.9.11 \
-    --hash=sha256:be5949a75d1b6c561098f2d4c79bba58ccfd162efdf94848331378c75de99636 \
-    --hash=sha256:d1948a155562ffe4090ff68f3475d1708f141fc3774ae7d45ccfb3fdaa8fa5b0
+authlib==1.9.12 \
+    --hash=sha256:a280b16ca395aedf037c8e0137349f2302369a8f0b07b66cf184c9b10f7108e0 \
+    --hash=sha256:b963a6dec9d0412ec1566432083d2772c7b06e6fc617192043381a031386b44e
 boto3==1.45.1 \
     --hash=sha256:ce56e9005d56212cfc99b19a19c762d4bf21cf2a282db3a9762d10acf3e2ea2c \
     --hash=sha256:d8fbe5594a579a03c796b0639ee73186c625c7ed631b157294fce5aa7c1d5bc7
@@ -883,7 +883,7 @@ h2==4.4.1 \
     --hash=sha256:0e25f1462b23c9cb82d9eb02e28bc706dac2a68cb457c6a0d74d63c8a2a5d0e6 \
     --hash=sha256:4e866ffb1a869ae14dd9b5e6beb5c24a13da0495ad72b65925ded182521c1516
 harnest @ __HARNEST_RELEASE_WHEEL_URI__ \
-    --hash=sha256:b573b78e800f6ed9e26909dc95dd162c09a6968ddf407867837a60efea729fe9
+    --hash=sha256:c9545eb50a9a0cc3dafcc8ec4294e61191d85d638c7022ae93090b2f8c086ca7
 hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64' \
     --hash=sha256:30366e18f5d4e44ebaf229371014cb49e40dc96797671ee409ec8f2d9ce58dc3 \
     --hash=sha256:314b8ad7f03acfa754cbe42f4e3776da9b5f5e53ee833a5de529ed098cceaaa2 \

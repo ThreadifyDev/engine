@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Link } from 'react-router';
 import { getConfig } from '~/config.client';
 import CopyableCommand from '~/components/CopyableCommand';
@@ -105,7 +106,7 @@ export default function ThreadsSdkGuide({
     {
       title: 'Record your first step',
       content: (
-        <div id={panelId} role="tabpanel">
+        <div id={panelId} role={embedded ? undefined : 'tabpanel'}>
           <CopyableCommand command={snippetFor(lang, engineUrl, displayKey)} compact={embedded} />
           <p className="mt-2 text-xs leading-5 text-stone-500">
             The SDK sends one report when the step finishes. The Engine creates or resumes the thread using the order key. Refresh Threads to see the step.
@@ -119,7 +120,23 @@ export default function ThreadsSdkGuide({
     <GuideStepsPanel
       ariaLabel="Record your first thread with an SDK"
       title="Record your first thread"
-      headerRight={
+      headerRight={embedded ? (
+        <label className="flex w-full flex-wrap items-center justify-between gap-2 text-xs font-semibold text-stone-600">
+          SDK language
+          <span className="relative">
+            <select
+              value={lang}
+              onChange={event => setLang(event.target.value as SdkLang)}
+              className="h-9 min-w-24 cursor-pointer appearance-none rounded-lg border border-stone-300 bg-white pl-3 pr-8 text-sm font-semibold text-ink hover:border-stone-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark"
+            >
+              {SDK_OPTIONS.map(option => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+            <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-600" />
+          </span>
+        </label>
+      ) : (
         <TabBar
           label="SDK language"
           value={lang}
@@ -128,8 +145,8 @@ export default function ThreadsSdkGuide({
           panelId={panelId}
           surface={false}
         />
-      }
-      intro="Connect your service to this Engine and emit your first workflow step."
+      )}
+      intro={!embedded && 'Connect your service to this Engine and emit your first workflow step.'}
       steps={steps}
       footerLink={{
         href: 'https://docs.threadify.dev/quickstart',

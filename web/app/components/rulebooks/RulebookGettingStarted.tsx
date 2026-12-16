@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
 import { Code2, Route, Terminal } from 'lucide-react';
 import { GettingStartedCard, GettingStartedGrid } from '~/components/GettingStartedGuide';
+import AgentSetupOptions from '~/components/AgentSetupOptions';
 import RulebookCliGuide from './RulebookCliGuide';
 
 export default function RulebookGettingStarted({ onWriteCode, hasDraft }: { onWriteCode: () => void; hasDraft: boolean }) {
@@ -9,11 +10,15 @@ export default function RulebookGettingStarted({ onWriteCode, hasDraft }: { onWr
       <GettingStartedCard
         icon={Terminal}
         title="Use the CLI"
-        description="Create an empty foundation in your repo."
+        description="Start from a template, use the CLI Agent, or install Threadify Skills."
         highlighted
-        expandLabel="Show CLI steps"
-        collapseLabel="Hide CLI steps"
-        expandedContent={<RulebookCliGuide embedded />}
+        expandLabel="Show setup options"
+        collapseLabel="Hide setup options"
+        expandedContent={
+          <AgentSetupOptions embedded task="rulebooks" skillNote="Ask your coding agent to draft and test a rulebook in your repo.">
+            <RulebookCliGuide embedded />
+          </AgentSetupOptions>
+        }
       />
       <GettingStartedCard
         icon={Code2}

@@ -22,10 +22,14 @@ const output = await build({
       import ProfileCliGuide from './app/components/profiles/ProfileCliGuide';
       import DashboardSetupGuides from './app/components/dashboard/DashboardSetupGuides';
       import RulebookGettingStarted from './app/components/rulebooks/RulebookGettingStarted';
+      import { AgentStateContext } from './app/components/agent/agent-context';
+      import GettingStarted from './app/routes/u.getting-started';
       import { DOCS_URL } from './app/components/GettingStartedGuide';
       export { DOCS_URL };
       const wrap = el => renderToStaticMarkup(React.createElement(MemoryRouter, { initialEntries: ['/u/dashboard'] }, el));
       export const renderSideNav = props => wrap(React.createElement(SideNav, props));
+      export const renderGettingStarted = () => wrap(React.createElement(AgentStateContext.Provider,
+        { value: { isOpen: false } }, React.createElement(GettingStarted)));
       export const renderThreadsGettingStarted = () => wrap(React.createElement(ThreadsGettingStarted));
       export const renderTriggerOnlyGuide = () => wrap(React.createElement(TriggerOnlyStepGuide));
       export const renderThreadsSdkGuide = props => wrap(React.createElement(ThreadsSdkGuide, props));
@@ -56,6 +60,7 @@ new Function('require', 'module', 'exports', output.outputFiles[0].text)(
 const {
   DOCS_URL,
   renderSideNav,
+  renderGettingStarted,
   renderThreadsGettingStarted,
   renderThreadsSdkGuide,
   renderTriggerOnlyGuide,
@@ -93,13 +98,45 @@ test('ThreadsGettingStarted renders Rulebook-style cards for empty threads', () 
   assert.match(html, /Record your first thread/);
   assert.match(html, /Instrument with an SDK/);
   assert.match(html, /OpenTelemetry Bridge/);
-  assert.match(html, /Use an AI coding agent/);
-  assert.match(html, /Show SDK steps/);
+  assert.match(html, /Threadify Skills/);
   assert.match(html, /\/u\/connectors\?tab=opentelemetry/);
+});
+
+test('onboarding defaults to the SDK and offers CLI Agent and Skills as alternative tabs', () => {
+  const html = renderGettingStarted();
+  const methods = html.match(/role="tablist" aria-label="Setup method"[\s\S]*?<\/div>/)?.[0] ?? '';
+  assert.equal((methods.match(/role="tab"/g) ?? []).length, 3);
+  assert.match(methods, /aria-selected="true"[^>]*>.*SDK/);
+  assert.match(methods, /Threadify CLI Agent/);
+  assert.match(methods, /Threadify Skills/);
+  assert.match(html, /role="tabpanel" aria-label="SDK"/);
+  assert.doesNotMatch(html, /threadify agent &quot;|threadify skills install/);
+});
+
+test('setup commands stay inside the existing guides until opened', () => {
+  for (const render of [renderDashboardSetupGuides, renderThreadsGettingStarted, renderRulebookGettingStarted]) {
+    const html = render();
+    assert.match(html, /CLI Agent/);
+    assert.match(html, /Skills/);
+    assert.match(html, /aria-expanded="false"/);
+    assert.equal(html.match(/Show setup options/g)?.length, 1);
+    assert.doesNotMatch(html, /Setup method|threadify agent &quot;|threadify skills install|Install or update the CLI/);
+  }
+});
+
+test('the embedded SDK guide uses a language selector without a second tab bar', () => {
+  const html = renderThreadsSdkGuide({ embedded: true });
+  assert.match(html, /SDK language/);
+  assert.match(html, /<select\b/);
+  for (const language of ['javascript', 'python', 'go']) {
+    assert.ok(html.includes(`<option value="${language}"`));
+  }
+  assert.doesNotMatch(html, /role="tab(list|panel)"/);
 });
 
 test('ThreadsSdkGuide pre-fills created API key when provided and omits key creation step', () => {
   const html = renderThreadsSdkGuide({ apiKey: 'tk_live_example', showApiKeyStep: false });
+  assert.match(html, /role="tablist" aria-label="SDK language"/);
   assert.match(html, /tk_live_example/);
   assert.match(html, /npm install @threadify\/sdk/);
   assert.doesNotMatch(html, /Create an API key/);
@@ -120,13 +157,12 @@ test('ProfileGettingStarted and ProfileCliGuide render Rulebook-style entity pro
   assert.match(cliHtml, /threadify profile sync/);
 });
 
-test('DashboardSetupGuides renders setup cards and AI skill command for skipped onboarding', () => {
+test('DashboardSetupGuides renders setup cards for skipped onboarding', () => {
   const html = renderDashboardSetupGuides();
   assert.match(html, /Setup &amp; CLI guides/);
   assert.match(html, /Record your first thread/);
   assert.match(html, /Create a rulebook/);
   assert.match(html, /Track entity profiles/);
-  assert.match(html, /threadify skills install --agent all/);
   assert.ok(html.includes(DOCS_URL));
 });
 

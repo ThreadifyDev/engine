@@ -2,8 +2,8 @@ import { BookOpen, Code2, ExternalLink, Fingerprint } from 'lucide-react';
 import RulebookCliGuide from '~/components/rulebooks/RulebookCliGuide';
 import ProfileCliGuide from '~/components/profiles/ProfileCliGuide';
 import ThreadsSdkGuide from '~/components/thread/ThreadsSdkGuide';
+import AgentSetupOptions from '~/components/AgentSetupOptions';
 import {
-  AgentSkillGuide,
   DOCS_URL,
   GettingStartedCard,
   GettingStartedGrid,
@@ -39,11 +39,15 @@ export default function DashboardSetupGuides() {
           <GettingStartedCard
             icon={Code2}
             title="Record your first thread"
-            description="Install an SDK, connect with an API key, and send your first workflow step."
+            description="Use the SDK, Threadify CLI Agent, or Skills to instrument your app."
             highlighted
-            expandLabel="Show SDK steps"
-            collapseLabel="Hide SDK steps"
-            expandedContent={<ThreadsSdkGuide embedded />}
+            expandLabel="Show setup options"
+            collapseLabel="Hide setup options"
+            expandedContent={
+              <AgentSetupOptions embedded task="onboarding" skillNote="Ask your coding agent to instrument your first workflow in your repo.">
+                <ThreadsSdkGuide embedded />
+              </AgentSetupOptions>
+            }
           />
           <GettingStartedCard
             icon={BookOpen}
@@ -62,10 +66,6 @@ export default function DashboardSetupGuides() {
             expandedContent={<ProfileCliGuide embedded />}
           />
         </GettingStartedGrid>
-
-        <div className="mt-5">
-          <AgentSkillGuide note="Use the skill to instrument workflows, author rulebooks, and design entity profiles directly from your IDE." />
-        </div>
       </div>
     </section>
   );

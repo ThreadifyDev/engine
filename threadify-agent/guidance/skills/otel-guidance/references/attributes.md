@@ -13,9 +13,9 @@ strings, with `threadify.context.<key>` taking precedence (still subject to
 
 | Attribute | Marks span? | Purpose |
 | --- | --- | --- |
-| `threadify.thread_token` | Yes (on span) | Signed invitation token to join another team's or partner's thread (redeemed via `joinThread`). |
-| `threadify.thread_id` | Yes (on span) | Existing Threadify thread ID within your own team (cross-team requires `threadify.thread_token`). |
-| `threadify.thread_key` | Yes (on span) | Caller-defined team-scoped run key (max 1024 bytes); interoperates with SDK `connection.thread(key)`. |
+| `threadify.thread_token` | Yes (span or resource) | Signed invitation token to join another team's or partner's thread (redeemed via `joinThread`). |
+| `threadify.thread_id` | Yes (span or resource) | Existing Threadify thread ID within your own team (cross-team requires `threadify.thread_token`). |
+| `threadify.thread_key` | Yes (span or resource) | Caller-defined team-scoped run key (max 1024 bytes); interoperates with SDK `connection.thread(key)`. |
 | `threadify.rulebook` | Yes (on span) | Rulebook to enforce (`name` or `name:version`) on thread start; overrides row `rulebook`. |
 | `threadify.step_name` | Yes (on span) | Step name for the span; used unless an explicit `rows` entry overrides `step_name`. |
 | `threadify.label` | No | Human-readable thread label (defaults to the normalized operation name). |
@@ -28,9 +28,10 @@ strings, with `threadify.context.<key>` taking precedence (still subject to
 | `threadify.run.complete` | No | Set to `true` (`"true"`) on the final span (span-level attribute) to complete a multi-trace keyed run. |
 
 Span-level `threadify.step_name`, `threadify.thread_key`, `threadify.thread_id`,
-`threadify.thread_token`, or `threadify.rulebook` marks the span so it is
-captured without a `rows` entry — unless an explicit `rows` entry for that
-`(service, operation)` sets `ticked: false`.
+`threadify.thread_token`, or `threadify.rulebook` — and resource-level
+`threadify.thread_key`, `threadify.thread_id`, or `threadify.thread_token` —
+marks the span so it is captured without a `rows` entry, unless an explicit
+`rows` entry for that `(service, operation)` sets `ticked: false`.
 
 ## OpenTelemetry to Threadify concept mapping
 
@@ -50,8 +51,11 @@ Spans are correlated into a Threadify thread using the first matching identifier
 2. `threadify.thread_id` — appends to an existing thread in your own team (other teams fail with `invite_required`).
 3. `threadify.thread_key` — team-scoped caller key (max 1024 bytes); interoperates with SDK `connection.thread(key)`.
 4. `workflow.run_id` — team-scoped fallback (`workflow:<run_id>`) when `use_workflow_run_id` is `true` (default).
-5. Matching `rows` entry's `thread_key_attribute` — strips trailing `.id` or `_id` to build `<prefix>:<value>` (for example `order.id = 12345` becomes `order:12345`, `workspace.id = acme` becomes `workspace:acme`).
-6. Span `trace_id` — default fallback (`trace:<trace_id>`). When a single explicit key resolves for one span in a trace, `threadify-otel` caches `trace_id -> thread_key` locally (10-minute LRU) so sibling spans in the same trace follow that key.
+5. Matching `rows` entry's `thread_key_attribute` — strips trailing `.id` or `_id` to build `<prefix>:<value>` (e.g. `order.id = 12345` becomes `order:12345`).
+6. Service-scoped `thread_key_attributes` (in `threadify/otel/<service>.toml`), then global `thread_key_attributes` (in `threadify-otel.toml`). Evaluated on every span—including `[advanced] include` matches and unticked parent spans—so sibling/child spans in the same trace inherit the key. Optional `thread_key_name` normalizes different attribute names to one canonical `<name>:<value>` prefix.
+7. Same-trace key cache — when a single explicit key resolves for one span in a trace, `threadify-otel` caches `trace_id -> thread_key` locally (10-minute LRU) so sibling spans in the same trace follow that key.
+8. Opt-in `X-Threadify-Thread-Key` HTTP header / `x-threadify-thread-key` gRPC metadata (`use_thread_key_header = true` in root `threadify-otel.toml`, off by default) — binds all captured spans in an OTLP request when no span/resource/trace key matched (still enforces default-deny capture; prefixes once with `thread_key_name` when set). Only enable when each OTLP export request belongs to a single session/run, since batched OTel exporters can mix unrelated traces in one request.
+9. Span `trace_id` — default fallback (`trace:<trace_id>`).
 
 ## Thread completion rules
 
@@ -114,6 +118,13 @@ include = ["threadify/otel/*.toml"]
 # Use workflow.run_id -> "workflow:<id>" fallback when no explicit thread key is set
 use_workflow_run_id = true
 
+# Optional global correlation across all spans (first non-empty wins; thread_key_name normalizes prefix)
+thread_key_attributes = ["workspace.id", "app.workspace_id"]
+thread_key_name = "workspace"
+
+# Optional opt-in X-Threadify-Thread-Key header / gRPC metadata correlation (off by default — avoid with mixed batched exports)
+# use_thread_key_header = true
+
 # Strip secrets and PII locally before forwarding or tallying attribute names
 strip_attributes = [
   "http.request.header.authorization",
@@ -163,9 +174,10 @@ exclude = ["GET /health*", "regex:^internal\\."]
 ## Optional per-service file example (`threadify/otel/payments.toml`)
 
 ```toml
-# Optional service scope: rows inherit `service`, and strip_attributes / [refs] / [advanced]
-# apply only to spans from "payments" (merged with global bridge settings).
+# Optional service scope: rows inherit `service`, and thread_key_attributes / thread_key_name /
+# strip_attributes / [refs] / [advanced] apply only to spans from "payments" (merged with global defaults).
 service = "payments"
+thread_key_attributes = ["payment.order_id"]
 strip_attributes = ["card.last4"]
 
 [refs]
