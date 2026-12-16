@@ -35,7 +35,7 @@ require (
 )
 
 require (
-	github.com/Usefused/fused-open-core v0.0.0-20260925151058-b91e769354ae // indirect
+	github.com/Usefused/fused-open-core v0.0.0-20261216204200-43415d2a04ad // indirect
 	github.com/agnivade/levenshtein v1.2.2 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.7.0-default-no-op // indirect
 	github.com/beorn7/perks v1.0.1 // indirect

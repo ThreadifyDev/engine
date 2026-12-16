@@ -3,7 +3,7 @@ module threadify-go/shared
 go 1.27.4
 
 require (
-	github.com/Usefused/fused-open-core v0.0.0-20260925151058-b91e769354ae
+	github.com/Usefused/fused-open-core v0.0.0-20261216204200-43415d2a04ad
 	github.com/gin-gonic/gin v1.11.0
 	github.com/golang-jwt/jwt/v5 v5.3.0
 	github.com/golang/mock v1.6.0
