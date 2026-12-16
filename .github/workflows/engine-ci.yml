@@ -114,7 +114,8 @@ jobs:
           golangci-lint config verify --config threadify-agent/native/.golangci.yml
           golangci-lint config verify --config examples/order-fulfillment-jobs/.golangci.yml
           scripts/lint-engine.sh threadify-go
-          go test -C threadify-go/tests ./internal/... -count=1
+          # The standalone complexity scan can run before the agent archives exist.
+          go test -C threadify-go/tests ./internal/enginetest/complexity_test.go -count=1
           go test -C examples/order-fulfillment-jobs ./... -count=1
       - name: Find a matching successful Engine workflow on main
         id: previous
@@ -286,6 +287,10 @@ jobs:
       - uses: ./.github/actions/setup-private-core
         with:
           deploy-key: ${{ secrets.FUSED_OPEN_CORE_DEPLOY_KEY }}
+      # enginehelper imports the Engine, which embeds the staged agent and manifest.
+      - name: Test integration helpers
+        working-directory: threadify-go/tests
+        run: go test ./internal/... -count=1
       - name: Test shared module
         env:
           THREADIFY_AUTH_TEST_DATABASE_URL: postgres://threadify_auth_test:threadify_auth_test@127.0.0.1:5432/threadify_auth_test?sslmode=disable
