@@ -27,8 +27,8 @@ func TestEmbeddedGuidance(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := catalog.([]skillDescriptor)
-	if len(items) != 7 {
-		t.Fatalf("expected seven skills, got %d", len(items))
+	if len(items) != 9 {
+		t.Fatalf("expected nine skills, got %d", len(items))
 	}
 	for _, item := range items {
 		t.Run(item.ID, func(t *testing.T) {

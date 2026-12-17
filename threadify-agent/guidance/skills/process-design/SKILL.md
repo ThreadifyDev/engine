@@ -1,6 +1,6 @@
 ---
 name: process-design
-description: Guide conversational business process onboarding in chat. Use to map how work happens from the user's explanation or transient chat attachments, clarify missing decisions, agree on shared entity references and steps, and draft copyable rulebooks and entity profiles. For single-resource drafts or live execution investigations use the corresponding specialist skill.
+description: Guide conversational business process onboarding in chat. Use to map how work happens from the user's explanation, transient chat attachments, or process design files (PDF, BPMN, Mermaid, Markdown) in the repository, clarify missing decisions, agree on shared entity references and steps, and draft copyable rulebooks and entity profiles. For single-resource drafts or live execution investigations use the corresponding specialist skill.
 ---
 
 # Process design

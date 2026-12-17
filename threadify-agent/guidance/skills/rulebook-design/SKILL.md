@@ -1,6 +1,6 @@
 ---
 name: rulebook-design
-description: Create, revise, review, or explain a Threadify TypeScript code rulebook (@threadify/rules) using observed workflow evidence and the user's intent.
+description: Write, create, revise, review, or explain a Threadify TypeScript code rulebook (@threadify/rules) using observed workflow evidence and the user's intent.
 ---
 
 # Threadify rulebook design
@@ -153,6 +153,7 @@ export default rulebook(
   trigger-only SDK step or hosted `@threadify/jobs` job (allowed in `on`, `after`,
   `$thread.*`, and `$job.*` rules; disallowed in `before` rules). A check
   that calls neither `violate` nor `deny` passes.
+  Load `job-design` before designing the work that `triggerStep` runs.
 - **Lifetime**: Pass `{ maxDuration: "24h" }` (`100ms`–`7d`) to `rulebook(...)` to
   record a timeout violation and auto-close threads that stay active too long.
 - **Composition & sharing**: Pass `{ imports: ["payments", "fraud@3"] }` as the third

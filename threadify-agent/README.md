@@ -54,6 +54,16 @@ renders compiled rulebook and profile cards inline with `preview_draft`. Uploade
 documents and chat drafts are not persisted on the server; copy or sync approved
 TypeScript files from your repository with the CLI.
 
+The [process-audit skill](guidance/skills/process-audit/SKILL.md) compares one
+process's design documents, code, rulebooks and recorded threads, and reports
+where they disagree with evidence from each side. It is read-only until the user
+chooses a fix. Auditing code needs `threadify agent` in the repository, because
+the browser has no repository tools.
+
+The [job-design skill](guidance/skills/job-design/SKILL.md) designs the work a
+rule triggers: whether it runs in the service or in Threadify, how it stays safe
+to retry, and what happens when it fails.
+
 Replies are concise by default. **Detailed replies** in the composer opts into
 longer explanations and is remembered in this browser. Markdown tables render
 inside a horizontally scrollable container.

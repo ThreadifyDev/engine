@@ -27,7 +27,7 @@ def test_embedded_guidance_matches_authoring_files(application):
     async def compare():
         with invocation(application):
             catalog = await context.skills.list()
-            assert len(catalog.items) == 7
+            assert len(catalog.items) == 9
             assert all(item.source == "threadify" for item in catalog.items)
             assert tuple(item.descriptor for item in catalog.items) == authored.descriptors
             references = 0
@@ -55,6 +55,8 @@ def test_search_pagination_and_resource_isolation(application):
             second = await context.skills.list(source="threadify", cursor=first.next_cursors["threadify"], limit=2)
             assert first.items + second.items == (await context.skills.list(limit=4)).items
             assert (await context.skills.list(query="onboarding", limit=1)).items[0].descriptor.id == "process-design"
+            assert (await context.skills.list(query="audit", limit=1)).items[0].descriptor.id == "process-audit"
+            assert (await context.skills.list(query="jobs", limit=1)).items[0].descriptor.id == "job-design"
             otel_matches = await context.skills.list(query="opentelemetry")
             assert any(item.descriptor.id == "otel-guidance" for item in otel_matches.items)
             otel_attrs = await context.skills.load_resource("otel-guidance", "references/attributes.md")

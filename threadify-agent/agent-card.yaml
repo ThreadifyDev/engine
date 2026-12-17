@@ -19,12 +19,26 @@ skills:
     examples:
       - Help me map how we handle returns.
       - Analyze my uploaded process documents and help me set up supplier onboarding.
+  - id: audit-process
+    name: Audit a company process
+    description: Compares design documents, code, rulebooks, and recorded threads for one process and reports where they disagree, with evidence.
+    tags: [threadify, audit, processes, rulebooks, code]
+    examples:
+      - Check our refund code against the refunds rulebook.
+      - Where do our process document, our code and real threads disagree?
+  - id: design-job
+    name: Design corrective work for a rule
+    description: Designs the fix, alert, or escalation a rule triggers, and makes it safe to retry.
+    tags: [threadify, jobs, rulebooks, automation]
+    examples:
+      - When an offboarded employee still has access after an hour, revoke it and alert security if that fails.
   - id: analyze-thread
     name: Analyze a Threadify thread
     description: Queries and explains authenticated thread, step, validation, and violation data.
     tags: [threadify, support, analysis, debugging]
     examples:
       - Why did thread 5d724fa5-1234-5678-9abc-def012345678 fail?
+      - This order got stuck. Write the rule that would have caught it.
   - id: design-rulebook
     name: Design a Threadify rulebook
     description: Drafts and compiles TypeScript rulebooks for the user to review and keep in their repository.
