@@ -338,12 +338,12 @@ export default function ThreadDetailPage() {
       return result.filter(notification => !notification.idempotencyKey ||
         notification.idempotencyKey === currentStep!.idempotencyKey);
     },
-    enabled: !!id && !!currentStep && sidebarView === 'step-violations',
+    enabled: !!id && !!currentStep && (sidebarView === 'step' || sidebarView === 'step-violations'),
     refetchOnWindowFocus: true,
   });
 
   const notificationId = searchParams.get('notification');
-  const selectedNotification = notificationId && (sidebarView === 'validations' || sidebarView === 'step-violations')
+  const selectedNotification = notificationId && (sidebarView === 'validations' || sidebarView === 'step-violations' || sidebarView === 'step')
     ? (sidebarView === 'validations' ? notifications : stepViolations)?.find(n => n.notificationId === notificationId)
     : undefined;
 
@@ -608,7 +608,7 @@ export default function ThreadDetailPage() {
                   onStepClick={openStep}
                 />
                 {showRules && (
-                  <SequenceRuleStatus thread={thread} live={live}
+                  <SequenceRuleStatus thread={thread}
                     loading={comparisonLoading} error={!!comparisonError} onDenials={openDenials} />
                 )}
               </>
@@ -650,7 +650,7 @@ export default function ThreadDetailPage() {
         </div>
 
         {/* Right Sidebar */}
-        {sidebarView === 'step' && currentStep && (
+        {sidebarView === 'step' && currentStep && !selectedNotification && (
           <RightSidebar
             isOpen={true}
             onClose={closePanel}
@@ -658,7 +658,6 @@ export default function ThreadDetailPage() {
             title="Step Details"
             width="lg"
           >
-            {showRules && <RuleDetails rules={rules.get(currentStep)} thread={thread} />}
             <StepDetailContent
               key={occurrence}
               steps={thread.steps}
@@ -668,6 +667,9 @@ export default function ThreadDetailPage() {
               showContext={showContext}
               onToggleContext={() => setShowContext(!showContext)}
               validations={rules.get(currentStep)?.validations ?? []}
+              notifications={stepViolations}
+              onNotificationClick={openNotification}
+              ruleDetails={showRules ? <RuleDetails rules={rules.get(currentStep)} thread={thread} /> : null}
               onShowHistory={step => openPanel({ sidebar: 'step-history', step })}
               onShowSubState={(subSteps, stepName, stepStartedAt) => {
                 setSelectedSubSteps({subSteps, stepName, stepStartedAt});

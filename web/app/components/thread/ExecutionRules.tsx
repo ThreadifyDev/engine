@@ -36,11 +36,10 @@ export function RuleBadge({ rules, history = false }: { rules?: StepRules; histo
 }
 
 export function RuleDetails({ rules, thread }: { rules?: StepRules; thread: Thread }) {
-  if (!rules?.checks.length && !rules?.shared) return null;
+  if (!rules?.checks.length) return null;
   return (
-    <section className="mb-4 rounded-xl border-2 border-ink bg-cream p-3 text-xs">
+    <section className="rounded-xl border-2 border-ink bg-cream p-3 text-xs">
       <h3 className="mb-2 flex items-center gap-2 text-sm font-extrabold"><BookOpen className="h-4 w-4" />Rule checks</h3>
-      {rules.shared && <p>Compare groups checks by step name. Only validations matched to this occurrence appear here.</p>}
       {rules.checks.map((check, i) => (
         <div key={i} className="flex flex-wrap items-baseline justify-between gap-1 border-t border-stone-200 py-2 last:pb-0">
           <span className="min-w-0 font-bold [overflow-wrap:anywhere]">
@@ -55,14 +54,13 @@ export function RuleDetails({ rules, thread }: { rules?: StepRules; thread: Thre
   );
 }
 
-export function SequenceRuleStatus({ thread, live, loading, error, onDenials }: {
+export function SequenceRuleStatus({ thread, loading, error, onDenials }: {
   thread: Thread;
-  live: boolean;
   loading: boolean;
   error: boolean;
   onDenials: () => void;
 }) {
-  const denied = live ? 0 : (thread.denials ?? []).reduce((sum, d) => sum + (d.count || 1), 0);
+  const denied = (thread.denials ?? []).reduce((sum, d) => sum + (d.count || 1), 0);
   if (!denied && !error && !loading) return null;
   return (
     <div className="mt-3 space-y-3 text-ink [overflow-wrap:anywhere]">

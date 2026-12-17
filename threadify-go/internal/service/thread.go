@@ -303,12 +303,12 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 		return errResp
 	}
 
-	parsedRulebookName, rulebookVersion, errResp := s.resolveStartRulebook(ctx, req.RulebookName, companyID)
+	parsedRulebookName, rulebookID, rulebookVersion, errResp := s.resolveStartRulebook(ctx, req.RulebookName, companyID)
 	if errResp != nil {
 		return errResp
 	}
 
-	thread := threadSvcBuildNewThread(req, ownerID, companyID, parsedRulebookName, "", rulebookVersion, startedAt)
+	thread := threadSvcBuildNewThread(req, ownerID, companyID, parsedRulebookName, rulebookID, rulebookVersion, startedAt)
 	creatorRole := req.Role
 	if creatorRole == "" {
 		creatorRole = "owner"
@@ -328,10 +328,13 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 	metrics.ThreadsCreated.Inc()
 
 	return &domain.StartThreadResponse{
-		Action:   ActionStartThread,
-		Status:   StepStatusSuccess,
-		Message:  "Thread started successfully",
-		ThreadID: thread.ID,
+		Action:          ActionStartThread,
+		Status:          StepStatusSuccess,
+		Message:         "Thread started successfully",
+		ThreadID:        thread.ID,
+		RulebookID:      thread.RulebookID,
+		RulebookName:    thread.RulebookName,
+		RulebookVersion: thread.RulebookVersion,
 	}
 }
 
@@ -374,19 +377,19 @@ func (s *ThreadService) validateStartThreadRequest(ctx context.Context, req *dom
 	return startedAt, nil
 }
 
-func (s *ThreadService) resolveStartRulebook(ctx context.Context, rulebookName, companyID string) (string, int, *domain.StartThreadResponse) {
+func (s *ThreadService) resolveStartRulebook(ctx context.Context, rulebookName, companyID string) (string, string, int, *domain.StartThreadResponse) {
 	if rulebookName == "" {
-		return "", 0, nil
+		return "", "", 0, nil
 	}
 	parsedRulebookName, rulebookVersion := parseRulebookIdentifier(rulebookName)
 	t := time.Now()
-	actualVersion, _, err := s.codeRulebooks.Resolve(ctx, parsedRulebookName, rulebookVersion, companyID)
+	actualVersion, bundle, err := s.codeRulebooks.ResolveBundle(ctx, parsedRulebookName, rulebookVersion, companyID, nil, WithCheckSharing())
 	metrics.OperationDuration.WithLabelValues(ActionStartThread, "rulebook_load").Observe(time.Since(t).Seconds())
 	if err != nil {
 		s.logger.Warn("failed to load rulebook", zap.String("rulebook", parsedRulebookName), zap.Error(err))
-		return "", 0, threadSvcStartErr("Failed to load rulebook: " + err.Error())
+		return "", "", 0, threadSvcStartErr("Failed to load rulebook: " + err.Error())
 	}
-	return parsedRulebookName, actualVersion, nil
+	return parsedRulebookName, bundle.Root.ID, actualVersion, nil
 }
 
 func threadSvcBuildNewThread(req *domain.StartThreadCmd, ownerID, companyID, parsedRulebookName, rulebookUUID string, rulebookVersion int, startedAt time.Time) *domain.Thread {

@@ -22,7 +22,7 @@ const bundle = await build({
         return renderToStaticMarkup(<>
           <SequenceView thread={thread} rules={executionRules(thread, flow)} showRules={show}
             live={live} flow={show ? flow : undefined} />
-          {show && <SequenceRuleStatus thread={thread} live={live} />}
+          {show && <SequenceRuleStatus thread={thread} />}
         </>);
       };
     `,
@@ -185,19 +185,22 @@ test('active sequences follow by default and honour an explicit pause across tab
   assert.deepEqual(mode('view=comparison&live=0'), {tab:'comparison', live:false});
 
   const thread = {status:'active', steps:[checkout, pay, stock], startedAt:iso('000')};
-  const history = render(thread, true, undefined, 'live=0');
-  const current = render(thread);
-  for (const html of [history,current]) {
+  const paused = render(thread, true, undefined, 'live=0');
+  const streaming = render(thread);
+  for (const html of [paused, streaming]) {
     assert.equal((html.match(/class="sequence-view /g) ?? []).length, 1);
     assert.match(html,/Execution sequence.*role="switch".*Live/);
-    assert.match(html,/\+80 ms.*Authorize/);
+    assert.match(html,/3 steps/);
+    assert.match(html,/Checkout.*\+80 ms.*Authorize.*Reserve/);
+    assert.match(html,/Search steps/);
+    assert.match(html,/No steps are running/);
+    assert.doesNotMatch(html,/Last result/);
   }
-  assert.match(history,/aria-checked="false".*Checkout/);
-  assert.match(current,/aria-checked="true".*Last result/);
-  assert.doesNotMatch(current,/Checkout|Reserve/);
+  assert.match(paused,/aria-checked="false"/);
+  assert.match(streaming,/aria-checked="true"/);
 });
 
-test('ending an active thread restores every step and hides live controls even on a live link', () => {
+test('ending an active thread hides live controls and active expectations even on a live link', () => {
   const thread = {status:'active', steps:[checkout, pay, stock], nextSteps:[strict]};
   for (const query of ['', 'live=1', 'view=live']) {
     assert.match(render(thread,true,undefined,query), /aria-checked="true".*Required next/);
@@ -210,7 +213,7 @@ test('ending an active thread restores every step and hides live controls even o
   }
 });
 
-test('live tracks concurrent calls and the latest result by finish time, including ties', () => {
+test('active sequence keeps full history while highlighting running and pending steps', () => {
   const a = step('Pick', '030', undefined, 'sku-1');
   const b = step('Pick', '040', undefined, 'sku-2');
   const queued = {...step('Pack','050'), status: 'pending'};
@@ -221,7 +224,9 @@ test('live tracks concurrent calls and the latest result by finish time, includi
   assert.match(html,/Running now.*sku-1.*sku-2/);
   assert.match(html,/Pack.*Pending/);
   assert.match(html,/Invoice.*failed/);
-  assert.doesNotMatch(html,/Risk|Reserve|Overlapped with|Required next/);
+  assert.match(html,/Risk.*Overlapped with/);
+  assert.match(html,/Reserve/);
+  assert.doesNotMatch(html,/Required next|Last result/);
 });
 
 test('large groups of active calls keep separate keys and a bounded preview without a rulebook', () => {
@@ -232,7 +237,7 @@ test('large groups of active calls keep separate keys and a bounded preview with
   assert.doesNotMatch(html,/Required next|Last result|expected steps/);
 });
 
-test('live names the rule source only when known and immediately clears a satisfied requirement', () => {
+test('active sequence names the rule source only when known and immediately clears a satisfied requirement', () => {
   const next = {...strict,rulebook:'checkout',steps:['Capture']};
   const thread = {status:'active',rulebookName:'checkout',rulebookVersion:3,steps:[pay,risk,stock],nextSteps:[next]};
   const check = {rulebook:'checkout',name:'Settle',trigger:'on',status:'passed'};
@@ -240,7 +245,7 @@ test('live names the rule source only when known and immediately clears a satisf
   const flow = {hasRulebook:true,nodes:[node,{kind:'step',label:'Capture',expected:true}],nextSteps:[next]};
   const html = live(thread,flow);
   assert.match(html,/1 of 2 expected steps reached/);
-  assert.match(html,/Authorize.*Last result.*No steps are running/);
+  assert.match(html,/Authorize.*Reserve.*Risk.*No steps are running/);
   assert.match(html,/Required next.*Capture.*After <strong>Risk/);
   assert.match(html,/href="\/u\/rulebooks\/by-name\/checkout\?version=3" target="_blank"/);
   assert.doesNotMatch(live(thread),/After <strong>/);
@@ -250,34 +255,36 @@ test('live names the rule source only when known and immediately clears a satisf
   assert.match(cleared,/no pending next step/);
 });
 
-test('history contains recorded attempts and no outstanding requirements, even before the first step', () => {
+test('active threads show denials and expectations consistently whether live updates are on or paused', () => {
   const thread = { status:'active',steps:[],nextSteps:[strict],denials:[{step:'Dispatch',count:2}] };
-  const html = render(thread,true,undefined,'live=0');
-  assert.match(html,/Waiting for the first step/);
-  assert.match(html,/2 denied attempts/);
-  assert.doesNotMatch(html,/sequence-step|Required next|Capture|Settle/);
-  assert.doesNotMatch(render(thread,false,undefined,'live=0'),/denied attempts/);
-  const current = live(thread);
-  assert.match(current,/Required next/);
-  assert.match(current,/>OR</);
-  assert.match(current,/Choose a payment outcome/);
-  assert.doesNotMatch(current,/denied attempts/);
+  for (const query of ['live=0', 'live=1']) {
+    const html = render(thread,true,undefined,query);
+    assert.match(html,/Waiting for the first step/);
+    assert.match(html,/2 denied attempts/);
+    assert.match(html,/Required next/);
+    assert.match(html,/>OR</);
+    assert.match(html,/Choose a payment outcome/);
+    assert.doesNotMatch(html,/sequence-step/);
+    assert.doesNotMatch(render(thread,false,undefined,query),/denied attempts/);
+  }
   const concise = render(thread,false,undefined,'live=1');
   assert.match(concise,/Waiting for Capture or Refund/);
   assert.doesNotMatch(concise,/Choose a payment outcome|Settle/);
   assert.doesNotMatch(live({...thread,status:'completed'}),/Required next|Waiting for|Running now/);
 });
 
-test('strict requirements are conjunctive, guidance optional and current timers only appear in Live', () => {
+test('strict requirements are conjunctive, guidance optional and pending timers appear on active threads', () => {
   const thread = {status:'active',steps:[pay],nextSteps:[strict,{...strict,steps:['Capture']},{mode:'$threadify.guided',steps:['Call']} ]};
   const timers = [{status:'pending',rule:'Deadline',deadlineAt:iso('200')},{status:'cancelled',rule:'Old timer'}];
   const flow = {timers, nodes:[]};
-  const html = live(thread,flow);
-  assert.match(html,/every strict rule/);
-  assert.match(html,/Suggested next/);
-  assert.match(html,/Deadline/);
-  assert.doesNotMatch(html,/Old timer/);
-  assert.doesNotMatch(render(thread,true,flow,'live=0'),/Deadline|Suggested next|Required next/);
+  for (const query of ['live=1', 'live=0']) {
+    const html = render(thread,true,flow,query);
+    assert.match(html,/every strict rule/);
+    assert.match(html,/Suggested next/);
+    assert.match(html,/Deadline/);
+    assert.doesNotMatch(html,/Old timer/);
+  }
+  assert.doesNotMatch(render({...thread,status:'completed'},true,flow,'live=1'),/Deadline|Suggested next|Required next/);
 });
 
 test('the live step query requests next steps once per rulebook batch and returns an empty list when a gate clears', async () => {

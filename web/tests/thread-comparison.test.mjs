@@ -36,7 +36,7 @@ const output = await build({
         <StaticRouter location="/">
           <ComparisonNodeDetail node={node} jobRuns={[]} timers={[]} />
         </StaticRouter>);
-      export const renderChecks = (thread, checks) => renderToStaticMarkup(<RuleDetails thread={thread} rules={{ checks }} />);
+      export const renderChecks = (thread, checks, shared = false) => renderToStaticMarkup(<RuleDetails thread={thread} rules={{ checks, shared }} />);
       export const renderNotification = (thread, details, rulebooks) => renderToStaticMarkup(
         <NotificationDetailView thread={thread} rulebooks={rulebooks}
           notification={{ details, timestamp: '2026-10-12T10:00:00Z', notificationType: 'rule.violated' }} />);
@@ -63,6 +63,26 @@ test('step warnings put severity and time before the message and only offer usef
   assert.match(mixed, /Filter validation issues by severity.*All \(2\).*Critical \(1\).*Warning \(1\)/);
   assert.match(mixed, /Limit exceeded.*amount/);
   assert.doesNotMatch(mixed, /Info \(0\)/);
+});
+
+test('step details surface failure notifications and validation issues above timeline and hide empty rule checks', () => {
+  assert.equal(renderChecks({ id: 't1' }, [], true), '');
+  const html = compiled.exports.renderStep(
+    [{ stepName: 'Risk', timestamp: '2026-10-12T10:00:00Z', validationId: 'v1', criticalCount: 1,
+      validations: [{ message: 'Schema mismatch' }] }],
+    {
+      step: { stepName: 'Risk', status: 'failed', retryCount: 0,
+        firstSeenAt: '2026-10-12T10:00:00Z', lastUpdatedAt: '2026-10-12T10:00:00Z' },
+      notifications: [
+        { notificationId: 'n1', stepName: 'Risk', severity: 'major', stepStatus: 'failed',
+          message: 'Tool call failed: claim_lookup (ValueError)', timestamp: '2026-10-12T10:00:00Z' },
+        { notificationId: 'n2', stepName: 'Risk', severity: 'info', notificationType: 'step.success',
+          message: 'Step succeeded', timestamp: '2026-10-12T10:00:00Z' },
+      ],
+    },
+  );
+  assert.match(html, /Risk.*Validation Issues \(1\).*Schema mismatch.*major.*Tool call failed: claim_lookup \(ValueError\).*Timeline/);
+  assert.doesNotMatch(html, /Step succeeded|Compare groups checks/);
 });
 
 const checkout = {

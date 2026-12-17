@@ -110,6 +110,18 @@ func TestResolvePinsLatestVersionAndCaches(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, rb, again, "a pinned version is compiled once")
 	require.Equal(t, lookups, rulebooks.lookups, "a cached pinned version needs no database lookup")
+
+	ver, bundle, err := svc.ResolveBundle(context.Background(), "refunds", 2, "co", nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, ver)
+	require.Equal(t, "c1", bundle.Root.ID)
+
+	ts := &ThreadService{codeRulebooks: svc, logger: zap.NewNop()}
+	name, id, resolvedVer, errResp := ts.resolveStartRulebook(context.Background(), "refunds", "co")
+	require.Nil(t, errResp)
+	require.Equal(t, "refunds", name)
+	require.Equal(t, "c1", id)
+	require.Equal(t, 2, resolvedVer)
 }
 
 func TestResolveValidatesStoredRulebookSource(t *testing.T) {

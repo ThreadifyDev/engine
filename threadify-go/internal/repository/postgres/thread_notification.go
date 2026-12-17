@@ -50,7 +50,11 @@ func buildThreadNotificationsQuery(
 			thread_id,
 			step_id,
 			SPLIT_PART(step_id, ':', 1) as step_name,
-			SPLIT_PART(step_id, ':', 2) as idempotency_key,
+			COALESCE(
+				NULLIF(payload->>'idempotencyKey', ''),
+				NULLIF(payload->>'idempotency_key', ''),
+				CASE WHEN POSITION(':' IN step_id) > 0 THEN SUBSTRING(step_id FROM POSITION(':' IN step_id) + 1) ELSE '' END
+			) as idempotency_key,
 			payload->>'source' as source,
 			COALESCE(payload->>'notificationType', payload->>'notification_type') as notification_type,
 			COALESCE(payload->>'stepStatus', payload->>'step_status') as step_status,

@@ -1,5 +1,5 @@
 import CopyButton from '~/components/CopyButton';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -17,7 +17,7 @@ import {
   User,
   Layers,
 } from 'lucide-react';
-import { graphqlClient, type StepStateInfo, type ValidationResultInfo } from '~/lib/graphql';
+import { graphqlClient, type StepStateInfo, type ThreadNotification, type ValidationResultInfo } from '~/lib/graphql';
 import { RecordedActor } from './RecordedActor';
 import { hasIssue } from './execution';
 import { PreviousSteps } from './PreviousSteps';
@@ -103,6 +103,9 @@ export function StepDetailContent({
   showContext, 
   onToggleContext,
   validations,
+  notifications = [],
+  onNotificationClick,
+  ruleDetails,
   onShowHistory,
   onShowViolations,
   onShowSubState,
@@ -114,6 +117,9 @@ export function StepDetailContent({
   showContext: boolean; 
   onToggleContext: () => void;
   validations: ValidationResultInfo[];
+  notifications?: ThreadNotification[];
+  onNotificationClick?: (notification: ThreadNotification) => void;
+  ruleDetails?: ReactNode;
   onShowHistory: (step: StepStateInfo) => void;
   onShowViolations?: (step: StepStateInfo) => void;
   onShowSubState?: (subSteps: any[], stepName: string, stepStartedAt?: string) => void;
@@ -126,6 +132,19 @@ export function StepDetailContent({
   // Only show validations if there are actual failures (not just success)
   const issues = stepValidations.filter(hasIssue);
   const hasActualIssues = issues.length > 0;
+  const issueMessages = new Set(
+    issues.flatMap(r => r.validations.length ? r.validations.map(v => v.message) : r.message ? [r.message] : [])
+  );
+  const failureNotifications = notifications.filter(n => {
+    const sev = (n.severity ?? '').toLowerCase();
+    const isIssue = n.validationStatus === 'violated'
+      || n.stepStatus === 'failed'
+      || n.stepStatus === 'error'
+      || !!n.violationType
+      || sev === 'critical' || sev === 'major' || sev === 'warning' || sev === 'minor';
+    if (!isIssue) return false;
+    return !n.message || !issueMessages.has(n.message);
+  });
   const [showErrorMessage, setShowErrorMessage] = useState(true);
 
   return (
@@ -179,6 +198,12 @@ export function StepDetailContent({
           )}
         </div>
       </div>
+
+      {/* Violations & Failure Notifications */}
+      {hasActualIssues && <ValidationIssues results={issues} />}
+      {failureNotifications.length > 0 && (
+        <StepFailureNotifications notifications={failureNotifications} onNotificationClick={onNotificationClick} />
+      )}
 
       {/* Error/Success Message Display */}
       {step.history && step.history.length > 0 && step.history[0].metadata && (
@@ -258,6 +283,9 @@ export function StepDetailContent({
           )}
         </div>
       )}
+
+      {/* Rule Checks */}
+      {ruleDetails}
 
       {/* Timestamps */}
       <div className="space-y-3">
@@ -417,7 +445,7 @@ export function StepDetailContent({
         )}
 
         {/* View Violation History */}
-        {step.status === 'violated' && onShowViolations && (
+        {(step.status === 'violated' || failureNotifications.length > 0) && onShowViolations && (
           <div className="border-t border-gray-200">
             <button
               onClick={() => onShowViolations(step)}
@@ -435,7 +463,6 @@ export function StepDetailContent({
             </button>
           </div>
         )}
-        {hasActualIssues && <ValidationIssues results={issues} />}
       </div>
     </div>
   );
@@ -465,17 +492,17 @@ function ValidationIssues({ results }: { results: ValidationResultInfo[] }) {
   const visible = activeFilter === 'all' ? results : results.filter(result => getSeverity(result) === activeFilter);
 
   return (
-    <div className="border-t border-gray-200">
+    <div className="rounded-xl border-2 border-ink bg-red-50/70 p-3">
       <div className="flex flex-wrap items-center gap-x-3">
         <button
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
-          className="flex flex-auto items-center gap-2 py-3 text-left text-sm font-medium hover:bg-gray-50"
+          className="flex flex-auto items-center gap-2 py-1 text-left text-sm font-extrabold text-ink hover:opacity-80"
         >
-          <ShieldAlert className="h-4 w-4 text-gray-600" />
+          <ShieldAlert className="h-4 w-4 text-orange-700" />
           Validation Issues ({total})
-          <ChevronRight className={`ml-auto h-4 w-4 text-gray-400 transition-transform ${expanded ? 'rotate-90' : ''}`} />
+          <ChevronRight className={`ml-auto h-4 w-4 text-gray-500 transition-transform ${expanded ? 'rotate-90' : ''}`} />
         </button>
         {expanded && options.length > 1 && (
           <select
@@ -492,7 +519,7 @@ function ValidationIssues({ results }: { results: ValidationResultInfo[] }) {
         )}
       </div>
       {expanded && (
-        <div className="space-y-2">
+        <div className="mt-2 space-y-2">
           {visible.map(result => {
             const { label, badge, Icon } = severityStyles[getSeverity(result)];
             return (
@@ -522,6 +549,65 @@ function ValidationIssues({ results }: { results: ValidationResultInfo[] }) {
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+const notificationSeverityBadge: Record<string, string> = {
+  critical: 'bg-coral-light',
+  major: 'bg-peach',
+  warning: 'bg-sun-light',
+  minor: 'bg-sun-light',
+  info: 'bg-cloud-light',
+};
+
+function StepFailureNotifications({
+  notifications,
+  onNotificationClick,
+}: {
+  notifications: ThreadNotification[];
+  onNotificationClick?: (notification: ThreadNotification) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      {notifications.map(notification => {
+        const sev = (notification.severity ?? 'info').toLowerCase();
+        const badge = notificationSeverityBadge[sev] ?? 'bg-cloud-light';
+        const isCriticalOrMajor = sev === 'critical' || sev === 'major' || notification.stepStatus === 'failed' || notification.stepStatus === 'error';
+        const content = (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-extrabold uppercase ring-1 ring-inset ring-ink ${badge}`}>
+                <AlertTriangle className="h-3.5 w-3.5" />
+                {notification.severity || notification.violationType || 'Failure'}
+              </span>
+              {notification.timestamp && (
+                <time dateTime={notification.timestamp} className="text-xs text-gray-500">
+                  {formatDistanceToNow(new Date(notification.timestamp), { addSuffix: true })}
+                </time>
+              )}
+            </div>
+            <p className="mt-2 text-sm font-medium text-ink [overflow-wrap:anywhere]">{notification.message}</p>
+          </>
+        );
+        const cardClass = `block w-full rounded-xl border-2 border-ink p-3 text-left text-ink shadow-sm transition-colors ${
+          isCriticalOrMajor ? 'bg-red-50' : 'bg-amber-50'
+        }`;
+        return onNotificationClick ? (
+          <button
+            key={notification.notificationId}
+            type="button"
+            onClick={() => onNotificationClick(notification)}
+            className={`${cardClass} hover:bg-red-100/70`}
+          >
+            {content}
+          </button>
+        ) : (
+          <div key={notification.notificationId} className={cardClass}>
+            {content}
+          </div>
+        );
+      })}
     </div>
   );
 }

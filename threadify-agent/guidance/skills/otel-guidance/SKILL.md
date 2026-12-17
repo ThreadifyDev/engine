@@ -64,8 +64,10 @@ threadify-otel status [--admin-url http://127.0.0.1:4319] [--json]
   validate, start, operations, status and version are all `threadify-otel <cmd>`
   (`--engine-url` is accepted as an alias for `--api-url`). The binary also runs on
   machines without `threadify`.
-- Send `SIGHUP` (`kill -HUP <pid>`) to hot-reload `threadify-otel.toml` and all
-  included/folder TOML files without dropping active listeners or connections.
+- Policy edits to `threadify-otel.toml` and included/folder TOML files hot-reload
+  automatically within ~2 seconds of saving (`kill -HUP <pid>` also triggers an
+  immediate reload) without dropping active listeners or connections. Restart
+  only when changing `[listen]` ports or Engine credentials.
 
 ## Credential precedence
 

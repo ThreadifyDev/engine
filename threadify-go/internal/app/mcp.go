@@ -248,7 +248,7 @@ func registerMCPGetThreadTool(mcpSrv *mcp.Server, port int, direct http.Handler)
 		return graphQLQuery(ctx, port, direct,
 			`query ($id: ID!) { 
 				thread(id: $id) { 
-					id rulebookId rulebookName status startedAt completedAt error refs
+					id rulebookId rulebookName rulebookVersion status startedAt completedAt error refs
 					steps { 
 						stepName status retryCount actor actorService latestContext 
 						history { status timestamp context error duration actor actorService }

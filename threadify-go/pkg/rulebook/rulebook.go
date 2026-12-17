@@ -302,8 +302,9 @@ func (rb *Rulebook) MaxDurationValue() time.Duration {
 	return time.Duration(rb.MaxDurationMs) * time.Millisecond
 }
 
-// VersionedRulebook pairs a compiled rulebook with its version (0 for local/unsynced).
+// VersionedRulebook pairs a compiled rulebook with its stored ID and version (0 for local/unsynced).
 type VersionedRulebook struct {
+	ID       string
 	Version  int
 	Rulebook *Rulebook
 }
