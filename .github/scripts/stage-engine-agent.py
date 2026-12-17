@@ -18,25 +18,37 @@ PLATFORMS = {
     "windows/amd64": "windows-latest",
 }
 
-SERVER_TOOLS = {
-    "get_developer_reference", "search_threads", "get_oldest_thread", "get_thread",
-    "get_rulebook_violations", "get_rulebook", "list_rulebooks", "get_entity_profile",
-    "list_entity_profile_types", "list_entity_profiles",
-}
+AGENT_ROOT = Path(__file__).resolve().parents[2] / "threadify-agent"
+
+
+def _discover_server_tools(agent_root: Path) -> set[str]:
+    names = set()
+    for rel in ("native/definitions.go", "native/main.go"):
+        text = (agent_root / rel).read_text(encoding="utf-8")
+        names.update(re.findall(r'register\[[^\]]+\]\("([^"]+)"', text))
+        names.update(re.findall(r'unit\.Named\("([^"]+)"', text))
+    return names
+
+
+def _discover_python_bindings(agent_root: Path) -> set[str]:
+    bindings = set()
+    for rel in ("agent.py", "lib", "lifecycle", "tools"):
+        target = agent_root / rel
+        if target.is_file():
+            bindings.add(f"source/{rel}")
+        elif target.is_dir():
+            for path in target.rglob("*.py"):
+                if "__pycache__" not in path.parts:
+                    bindings.add(f"source/{path.relative_to(agent_root).as_posix()}")
+    return bindings
+
+
+SERVER_TOOLS = _discover_server_tools(AGENT_ROOT)
 INSTRUCTION_FILE = "source/instructions.md"
 INSTRUCTION_PLACEHOLDER = b"Threadify supplies the agent instructions at startup."
 REQUIRED_AGENT_FILES = {INSTRUCTION_FILE, "harnest-manifest.json", "launch.py", "source/.harnest/units/go/threadify-tools.exe",
                         *(f"source/tools/{tool}.unit" for tool in SERVER_TOOLS)}
-PYTHON_BINDINGS = {
-    "source/agent.py", "source/lib/ai_gateway.py", "source/lib/native.py", "source/lifecycle/authentication.py",
-    "source/lifecycle/credentials.py", "source/lifecycle/storage.py", "source/lifecycle/skills.py",
-    "source/lifecycle/surface_policy.py", "source/tools/propose_code_change.py",
-    "source/tools/get_page_context.py",
-    "source/tools/get_engine_settings.py", "source/tools/ask_question.py", "source/tools/fetch_url.py",
-    "source/tools/get_chat_drafts.py", "source/tools/navigate_ui.py", "source/tools/preview_draft.py",
-    "source/tools/propose_rulebook.py", "source/tools/read_pdf.py", "source/tools/repo_list_files.py", "source/tools/repo_read_file.py",
-    "source/tools/repo_search.py", "source/tools/test_rulebook_draft.py",
-}
+PYTHON_BINDINGS = _discover_python_bindings(AGENT_ROOT)
 RELEASE_WORKFLOW = ".github/workflows/engine-release.yml"
 # Include the compiler revision, tool versions, smoke tests and packaging steps.
 BUILD_INPUTS = ("threadify-agent", ".gitattributes", ".github/workflows/engine-ci.yml",

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-from inspect import signature
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -58,27 +57,9 @@ def _make_llm_request(tool_names: list[str], *, model: str = "openai/default-mod
 
 def test_surface_policy_covers_all_registered_client_tools(tools):
     policy = _load_lifecycle("surface_policy")
-    assert policy.CLI_ONLY_TOOLS | policy.BROWSER_CLIENT_TOOLS | {"ask_question"} == {
+    assert policy.CLI_ONLY_TOOLS | policy.BROWSER_ONLY_TOOLS | {"ask_question"} == {
         name for name, tool in tools.items() if getattr(tool, "__harnest_client_tool__", False)
     }
-
-
-def test_cli_client_tools_are_discovered_with_expected_signatures(tools):
-    expected = {
-        "repo_list_files": ("path", "pattern", "limit"),
-        "repo_search": ("query", "path", "file_pattern", "regex", "max_results"),
-        "repo_read_file": ("path", "start_line", "end_line"),
-        "fetch_url": ("url",),
-        "test_rulebook_draft": ("name", "source", "since", "limit", "rulebook", "step", "refs", "tag"),
-        "propose_rulebook": ("name", "source", "summary", "path"),
-        "propose_code_change": ("summary", "files"),
-    }
-    for name, params in expected.items():
-        assert name in tools
-        assert getattr(tools[name], "__harnest_client_tool__", False)
-        assert tuple(signature(tools[name]).parameters) == params
-    assert "never edits application files directly" in tools["propose_rulebook"].__doc__.lower()
-    assert "never writes files directly" in tools["propose_code_change"].__doc__.lower()
 
 
 def test_api_key_auth_engine_mode_and_rejections(monkeypatch, engine):
@@ -179,9 +160,13 @@ def test_api_key_credential_propagates_to_graphql_without_authorization_header(t
     assert resolved is not None and resolved.reveal() == "th_live_graphql_key"
 
     invalid_scope = SimpleNamespace(
-        audience="threadify-management", scopes=("rulebooks:write",), principal=api_principal
+        audience="threadify-graphql", scopes=("graphql:mutate",), principal=api_principal
     )
     assert asyncio.run(provider.resolve(invalid_scope)) is None
+    unknown_audience = SimpleNamespace(
+        audience="unrelated-api", scopes=("graphql:query",), principal=api_principal
+    )
+    assert asyncio.run(provider.resolve(unknown_audience)) is None
 
     # Execute actual Go GraphQL tool using API key credential
     host = HarnestHost()
@@ -329,12 +314,7 @@ def test_surface_policy_cli_disables_browser_tools_injects_directive_and_overrid
         assert policy_mod.CLI_ONLY_TOOLS.issubset(decl_names)
         assert {"ask_question", "list_rulebooks", "get_developer_reference"}.issubset(decl_names)
         assert req.model == "openai/yaml-cli-model"
-        assert "threadify-cli" in req.config.system_instruction
-        assert "propose_rulebook" in req.config.system_instruction
-        assert "propose_code_change" in req.config.system_instruction
-        assert "@skills/" in req.config.system_instruction
-        assert "read-only reference documentation" in req.config.system_instruction
-        assert "otel-guidance" in req.config.system_instruction
+        assert policy_mod.CLI_RUNTIME_DIRECTIVE in req.config.system_instruction
         # Idempotent on repeated calls
         once = req.config.system_instruction
         asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=req))

@@ -26,7 +26,7 @@ CLI_ONLY_TOOLS = frozenset(
     }
 )
 
-BROWSER_CLIENT_TOOLS = frozenset(
+BROWSER_ONLY_TOOLS = frozenset(
     {
         "get_page_context",
         "get_engine_settings",
@@ -35,8 +35,6 @@ BROWSER_CLIENT_TOOLS = frozenset(
         "get_chat_drafts",
     }
 )
-
-BROWSER_ONLY_TOOLS = BROWSER_CLIENT_TOOLS
 
 CLI_RUNTIME_DIRECTIVE = (
     "## CLI Session Runtime Policy\n"

@@ -17,8 +17,7 @@ import (
 // Harnest invokes these lifecycle callbacks over private stdin/stdout. They are
 // deliberately separate from the model-visible tool registry.
 var scopes = map[string]string{
-	"threadify-graphql":    "graphql:query",
-	"threadify-management": "rulebooks:read",
+	"threadify-graphql": "graphql:query",
 }
 
 func runHook() {

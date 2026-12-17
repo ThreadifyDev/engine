@@ -8,6 +8,21 @@ import (
 	"testing"
 )
 
+func authoredSkillCount(t *testing.T, root string) int {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, "skills"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			count++
+		}
+	}
+	return count
+}
+
 func TestEmbeddedGuidance(t *testing.T) {
 	root := filepath.Join("..", "guidance")
 	read := func(path ...string) string {
@@ -27,8 +42,9 @@ func TestEmbeddedGuidance(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := catalog.([]skillDescriptor)
-	if len(items) != 9 {
-		t.Fatalf("expected nine skills, got %d", len(items))
+	expectedSkills := authoredSkillCount(t, root)
+	if expectedSkills == 0 || len(items) != expectedSkills {
+		t.Fatalf("expected %d skills, got %d", expectedSkills, len(items))
 	}
 	for _, item := range items {
 		t.Run(item.ID, func(t *testing.T) {

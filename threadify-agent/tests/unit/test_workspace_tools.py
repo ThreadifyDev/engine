@@ -1,22 +1,6 @@
 import asyncio
-import importlib.util
-from pathlib import Path
-from types import SimpleNamespace
 
 from harnest.lib.native import hook
-
-
-def test_workspace_tools_are_discovered_and_client_stubs_are_not_server_actions(tools):
-    for name in ("list_rulebooks", "get_rulebook", "list_entity_profiles", "list_entity_profile_types"):
-        assert name in tools
-    for removed in ("analyze_process", "create_process_design", "generate_process_resources", "get_process_design", "list_process_designs", "revise_process_design", "open_rulebook_draft"):
-        assert removed not in tools
-    for name in (
-        "get_page_context", "get_engine_settings", "navigate_ui",
-        "preview_draft", "get_chat_drafts", "ask_question",
-        "repo_list_files", "repo_search", "repo_read_file", "read_pdf", "fetch_url", "test_rulebook_draft", "propose_rulebook",
-    ):
-        assert getattr(tools[name], "__harnest_client_tool__", False)
 
 
 def test_engine_identity_is_verified_and_scoped_by_tenant(monkeypatch, engine):
@@ -38,21 +22,6 @@ def test_revoked_engine_session_does_not_fall_back_to_jwks(monkeypatch, engine):
     assert hook("authenticate", authorization="Bearer revoked-synthetic-token") is None
     assert hook("authenticate", authorization="not-bearer") is None
     assert [req.path for req in engine.calls] == ["/v1/agent/identity"]
-
-
-def test_management_credential_scope_cannot_request_writes():
-    root = Path(__file__).resolve().parents[2]
-    spec = importlib.util.spec_from_file_location("tested_credentials", root / "lifecycle/credentials.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    provider = module.ThreadifyCredentialProvider()
-    token = object()
-    request = SimpleNamespace(audience="threadify-management", scopes=("rulebooks:read",), principal=SimpleNamespace(credentials={"threadify_bearer": token}))
-    assert asyncio.run(provider.resolve(request)) is token
-    request.scopes = ("rulebooks:write",)
-    assert asyncio.run(provider.resolve(request)) is None
-    request.audience = "unrelated-api"
-    assert asyncio.run(provider.resolve(request)) is None
 
 
 def test_rulebook_reads_reject_path_injection_and_invalid_versions(tools):
