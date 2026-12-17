@@ -27,7 +27,7 @@ type engine struct {
 	path     string
 }
 type connection struct {
-	Authorization, Engine, GraphQL, Timeout, MaxBytes, Concurrency string
+	Authorization, Engine, GraphQL, Timeout, MaxBytes string
 }
 type handler func(*engine, string, object) object
 

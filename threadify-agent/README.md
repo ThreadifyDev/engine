@@ -307,8 +307,7 @@ Threadify hides ephemeral CLI sessions from the browser and expires them after
 30 minutes of inactivity by default (`THREADIFY_CLI_SESSION_TTL_SECONDS`).
 The pinned Harnest runtime cancels local work when deleting a session and
 removes its checkpoints, waits, journals, streamed events and A2A tasks.
-It also coordinates mixed client and server calls before the request ends
-and binds specialist credentials to each child’s own session.
+It also coordinates mixed client and server calls before the request ends.
 
 Closing the sidebar preserves the conversation and lets the turn continue.
 **Stop** aborts the browser request and prevents subsequent frontend actions; the

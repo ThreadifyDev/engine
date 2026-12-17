@@ -4,11 +4,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from weakref import WeakValueDictionary
 
 from harnest import context
-from harnest.agent import Agent, SubAgent
-from harnest.context import AgentInvocationTimeout
 
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -31,17 +28,13 @@ def hook(op, **inputs):
 
 
 class HarnestHost:
-    """Expose Harnest-owned credentials and child sessions to the trusted Go unit."""
-
-    def __init__(self):
-        # Harnest owns the child lifetime, including cleanup after cancellation.
-        self._children = WeakValueDictionary()
+    """Expose Harnest-owned credentials to the trusted Go unit."""
 
     async def start(self):
         pass
 
     async def close(self):
-        self._children.clear()
+        pass
 
     async def connection(self, audience, scope):
         credential = await context.credentials.resolve(audience, scopes=(scope,))
@@ -51,30 +44,4 @@ class HarnestHost:
             "graphql": os.getenv("THREADIFY_GRAPHQL_URL"),
             "timeout": os.getenv("THREADIFY_GRAPHQL_TIMEOUT_SECONDS"),
             "maxBytes": os.getenv("THREADIFY_GRAPHQL_MAX_RESPONSE_BYTES"),
-            "concurrency": os.getenv("THREADIFY_PROCESS_CONCURRENCY"),
         }
-
-    @staticmethod
-    def _key(handle):
-        active = context.current()
-        return active.user_id, active.invocation_id, handle
-
-    async def run_specialist(self, handle, name, instruction, integrations, prompt, timeout):
-        from harnest.lib.ai_gateway import configured_model
-
-        key = self._key(handle)
-        try:
-            child = self._children.get(key)
-            if child is None:
-                agent = Agent(name=name, model=configured_model(), history="turn", instruction=instruction)
-                child = await SubAgent(agent, request_timeout=timeout).start()
-                self._children[key] = child
-            reply = await child.run(prompt)
-            return {"output": reply.output_text}
-        except AgentInvocationTimeout:
-            return {"timeout": True}
-
-    async def finish(self, handle):
-        child = self._children.pop(self._key(handle), None)
-        if child is not None:
-            await child.close()
