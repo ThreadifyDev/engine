@@ -67,6 +67,7 @@ type routeSource struct {
 func routeSources() []routeSource {
 	return []routeSource{
 		{relPath: "internal/app/app.go", fnName: "buildRouter"},
+		{relPath: "internal/app/mcp.go", fnName: "mountMCPServer", prefix: "/mcp"},
 		{relPath: "internal/app/app.go", fnName: "mountRulebookRoutes", prefix: "/v1"},
 		{relPath: "internal/app/management.go", fnName: "mountManagementRoutes", prefix: "/v1"},
 		{relPath: "internal/app/teams.go", fnName: "mountTeamRoutes", prefix: "/v1"},
@@ -441,7 +442,9 @@ func summaryForRoute(rt Route) string {
 		"GET /metrics":                     "Prometheus metrics",
 		"GET /.well-known/threadify-keys.json": "Public post-quantum thread signing keys",
 		"POST /graphql":                        "GraphQL API endpoint for reads, backtests, and SDK types",
-		"GET /graphql/playground":          "Interactive GraphQL Playground",
+		"GET /graphql/playground":              "Interactive GraphQL Playground",
+		"POST /mcp":                            "Stateless Streamable HTTP MCP server (protocol 2026-07-28 and legacy versions) for read-only Engine tools and the canonical Threadify Agent Skills catalog",
+		"GET /mcp":                             "Streamable HTTP MCP endpoint (stateless server; returns 405 Allow: POST)",
 		"POST /v1/agent/attachments":       "Stateless document text extraction for agent chat attachments (max 10 MB / 10,000 chars)",
 		"POST /v1/agent/draft-preview":     "Compile and preview an unsaved agent draft artifact",
 		"GET /v1/agent/identity":           "Authenticated caller identity and permissions for the embedded agent",
@@ -516,18 +519,24 @@ func requestBodyForRoute(rt Route) *yaml.Node {
 
 func responsesForRoute(rt Route) *yaml.Node {
 	res := mappingNode()
-	okResp := mappingNode()
-	appendKV(okResp, "description", scalarNode("Success"))
-	if rt.Path == "/v1/agent/attachments" {
-		content := mappingNode()
-		media := mappingNode()
-		schema := mappingNode()
-		appendKV(schema, "$ref", scalarNode("#/components/schemas/AgentAttachmentResponse"))
-		appendKV(media, "schema", schema)
-		appendKV(content, "application/json", media)
-		appendKV(okResp, "content", content)
+	if rt.Method == "GET" && rt.Path == "/mcp" {
+		notAllowed := mappingNode()
+		appendKV(notAllowed, "description", scalarNode("Method Not Allowed (stateless Streamable HTTP MCP server accepts POST only)"))
+		appendKV(res, "405", notAllowed)
+	} else {
+		okResp := mappingNode()
+		appendKV(okResp, "description", scalarNode("Success"))
+		if rt.Path == "/v1/agent/attachments" {
+			content := mappingNode()
+			media := mappingNode()
+			schema := mappingNode()
+			appendKV(schema, "$ref", scalarNode("#/components/schemas/AgentAttachmentResponse"))
+			appendKV(media, "schema", schema)
+			appendKV(content, "application/json", media)
+			appendKV(okResp, "content", content)
+		}
+		appendKV(res, "200", okResp)
 	}
-	appendKV(res, "200", okResp)
 	if !rt.Public {
 		unauth := mappingNode()
 		appendKV(unauth, "description", scalarNode("Unauthorized or insufficient permissions"))

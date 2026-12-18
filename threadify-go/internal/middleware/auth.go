@@ -139,6 +139,24 @@ func hasOAuthScope(claims *sharedauth.TokenClaims, required string) bool {
 	return false
 }
 
+// GraphQLQueriesOnly reports whether query parses as a non-empty GraphQL
+// document containing only query operations (no mutations or subscriptions).
+func GraphQLQueriesOnly(query string) bool {
+	if strings.TrimSpace(query) == "" {
+		return false
+	}
+	document, err := parser.ParseQuery(&ast.Source{Input: query})
+	if err != nil || len(document.Operations) == 0 {
+		return false
+	}
+	for _, operation := range document.Operations {
+		if operation.Operation != ast.Query {
+			return false
+		}
+	}
+	return true
+}
+
 // OAuth GraphQL access is limited to query operations, including when a document
 // contains several named operations. Restore the body for the GraphQL handler.
 func oauthGraphQLQueriesOnly(r *http.Request) bool {
@@ -150,19 +168,10 @@ func oauthGraphQLQueriesOnly(r *http.Request) bool {
 	var input struct {
 		Query string `json:"query"`
 	}
-	if json.Unmarshal(body, &input) != nil || strings.TrimSpace(input.Query) == "" {
+	if json.Unmarshal(body, &input) != nil {
 		return false
 	}
-	document, err := parser.ParseQuery(&ast.Source{Input: input.Query})
-	if err != nil || len(document.Operations) == 0 {
-		return false
-	}
-	for _, operation := range document.Operations {
-		if operation.Operation != ast.Query {
-			return false
-		}
-	}
-	return true
+	return GraphQLQueriesOnly(input.Query)
 }
 
 func abort(c *gin.Context, msg string) {

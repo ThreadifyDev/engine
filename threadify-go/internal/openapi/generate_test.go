@@ -32,6 +32,8 @@ func TestOpenAPISpecUpToDate(t *testing.T) {
 		"/v1/webhooks/sync:",
 		"/v1/browser-tokens:",
 		"/graphql:",
+		"/mcp:",
+		`"405":`,
 		"/.well-known/threadify-keys.json:",
 	} {
 		require.Contains(t, spec, want)

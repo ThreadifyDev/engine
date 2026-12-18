@@ -40,3 +40,13 @@ func TestOAuthAccessCannotReachNonReadRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestGraphQLQueriesOnly(t *testing.T) {
+	require.True(t, middleware.GraphQLQueriesOnly(`query { threads { totalCount } }`))
+	require.True(t, middleware.GraphQLQueriesOnly(`{ threads { totalCount } }`))
+	require.False(t, middleware.GraphQLQueriesOnly(`mutation { recordLLMUsage(tokens: 1) }`))
+	require.False(t, middleware.GraphQLQueriesOnly(`query A { threads { totalCount } } mutation B { recordLLMUsage(tokens: 1) }`))
+	require.False(t, middleware.GraphQLQueriesOnly(`subscription { threadEvents }`))
+	require.False(t, middleware.GraphQLQueriesOnly(``))
+	require.False(t, middleware.GraphQLQueriesOnly(`not valid graphql {{{`))
+}

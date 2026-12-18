@@ -35,6 +35,10 @@ func (r *Runtime) wrap(next http.Handler, acceptDelegated bool) http.Handler {
 			next.ServeHTTP(w, req)
 			return
 		}
+		if isUnmeteredMCPSkillRequest(req) {
+			next.ServeHTTP(w, req)
+			return
+		}
 		if acceptDelegated && req.Header.Get(AccountingDelegationHeader) != "" {
 			r.serveDelegated(next, w, req)
 			return

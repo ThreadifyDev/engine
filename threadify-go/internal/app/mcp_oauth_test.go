@@ -129,7 +129,7 @@ CREATE TABLE api_keys(id varchar(255) PRIMARY KEY,company_id varchar(255),user_i
 		c.Next()
 	})
 	mcpGroup.Use(middleware.AuthMiddleware(authService, middleware.AuthDual))
-	mountMCPServer(mcpGroup, settings, zap.NewNop())
+	require.NoError(t, mountMCPServer(mcpGroup, settings, zap.NewNop()))
 	wrapped, err := browser.OAuthServer(ctx, loader, serverURL, browser.Wrap(router))
 	require.NoError(t, err)
 	server.Config.Handler = wrapped
@@ -231,6 +231,10 @@ func TestMCPConnectWithOAuthAuthorizationCode(t *testing.T) {
 	require.Equal(t, 401, resp.StatusCode)
 	require.Contains(t, resp.Header.Get("WWW-Authenticate"), "/.well-known/oauth-protected-resource/mcp")
 	resp.Body.Close()
+	resp = request("POST", "/mcp", `{ "jsonrpc":"2.0", "id":2, "method":"server/discover", "params":{} }`, "application/json", nil, "")
+	require.Equal(t, 401, resp.StatusCode)
+	require.Contains(t, resp.Header.Get("WWW-Authenticate"), "/.well-known/oauth-protected-resource/mcp")
+	resp.Body.Close()
 
 	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "oauth-test", Version: "1.0.0"}, nil)
 	transport := &mcp.StreamableClientTransport{Endpoint: serverURL + "/mcp", HTTPClient: &http.Client{Transport: mcpBearerTransport{base: http.DefaultTransport, token: tokens.Access}}, DisableStandaloneSSE: true}
@@ -260,8 +264,20 @@ func TestMCPConnectWithOAuthAuthorizationCode(t *testing.T) {
 	resp.Body.Close()
 	_, err = pool.Exec(ctx, `DELETE FROM user_roles WHERE role_name='admin'`)
 	require.NoError(t, err)
-	_, err = session.ListTools(ctx, nil)
+	// Under MCP 2026-07-28 (SEP-2549), ClientSession caches tools/list for the
+	// server's private TTL (5m), so verify live revocation against both an
+	// uncached tool call and a fresh HTTP tools/list request to the server.
+	_, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "search_threads", Arguments: map[string]any{"limit": 1}})
 	require.Error(t, err)
+	revokedListReq, err := http.NewRequest("POST", serverURL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"tools/list","params":{}}`))
+	require.NoError(t, err)
+	revokedListReq.Header.Set("Authorization", "Bearer "+tokens.Access)
+	revokedListReq.Header.Set("Content-Type", "application/json")
+	revokedListReq.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err = client.Do(revokedListReq)
+	require.NoError(t, err)
+	require.Equal(t, 401, resp.StatusCode)
+	resp.Body.Close()
 }
 
 func TestMCPConnectWithDynamicClientRegistration(t *testing.T) {

@@ -300,6 +300,36 @@ paths:
       responses:
         "200":
           description: Success
+  /mcp:
+    get:
+      tags:
+        - MCP
+      summary: 'Streamable HTTP MCP endpoint (stateless server; returns 405 Allow: POST)'
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      responses:
+        "405":
+          description: Method Not Allowed (stateless Streamable HTTP MCP server accepts POST only)
+        "401":
+          description: Unauthorized or insufficient permissions
+    post:
+      tags:
+        - MCP
+      summary: Stateless Streamable HTTP MCP server (protocol 2026-07-28 and legacy versions) for read-only Engine tools and the canonical Threadify Agent Skills catalog
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success
+        "401":
+          description: Unauthorized or insufficient permissions
   /metrics:
     get:
       tags:

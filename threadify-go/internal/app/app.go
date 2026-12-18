@@ -269,10 +269,14 @@ func assembleHTTPApp(
 		// Give FusedHandler the browser service so OAuth redirect URIs & webhook URLs match request origin.
 		hdlrs.fusedHandler = handlers.NewFusedHandler(svcs.fused, svcs.thread, svcs.rbacLoader, browser, logger)
 	}
+	baseRouter, err := buildRouter(cfg, inf, svcs, repos, hdlrs, logger, agent, mgmt, browser)
+	if err != nil {
+		return nil, fmt.Errorf("build HTTP router: %w", err)
+	}
 	router := browser.AISettingsHandler(aiDefaults, func(eff sharedauth.EffectiveAIGateway) {
 		agent.ApplyGateway(toBundleGateway(eff))
 	}, browser.EngineSettingsHandler(cfg.Server.PublicURL,
-		browser.UserManagement(buildRouter(cfg, inf, svcs, repos, hdlrs, logger, agent, mgmt, browser))))
+		browser.UserManagement(baseRouter)))
 	appHandler, err := browser.OAuthServer(ctx, rbacLoader, cfg.Server.PublicURL, dashboard.Wrap(browser.Wrap(licensed.WrapEngine(router))))
 	if err != nil {
 		return nil, fmt.Errorf("initialize OAuth server: %w", err)
@@ -763,7 +767,17 @@ func newGraphQLServer(resolver *graphql.Resolver) *handler.Server {
 	return srv
 }
 
-func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *repositories, hdlrs *appHandlers, logger *zap.Logger, agent *agentConnection, mgmt *managementHandlers, browser *sharedauth.BrowserService) http.Handler {
+func inProcessGraphQLHandler(gqlHandler http.Handler, browser *sharedauth.BrowserService) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ctx := graphql.WithRequestCache(req.Context())
+		if browser != nil {
+			ctx = graphql.WithRequestOrigin(ctx, browser.RequestOrigin(req))
+		}
+		gqlHandler.ServeHTTP(w, req.WithContext(ctx))
+	})
+}
+
+func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *repositories, hdlrs *appHandlers, logger *zap.Logger, agent *agentConnection, mgmt *managementHandlers, browser *sharedauth.BrowserService) (http.Handler, error) {
 	gqlHandler := newGraphQLServer(hdlrs.graphqlResolver)
 
 	gin.SetMode(gin.ReleaseMode)
@@ -822,14 +836,9 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	})
 	mcpGroup.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
 	mcpGroup.Use(middleware.CreditUsageMiddleware(svcs.plan, logger))
-	inProcessGQL := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		ctx := graphql.WithRequestCache(req.Context())
-		if browser != nil {
-			ctx = graphql.WithRequestOrigin(ctx, browser.RequestOrigin(req))
-		}
-		gqlHandler.ServeHTTP(w, req.WithContext(ctx))
-	})
-	mountMCPServer(mcpGroup, cfg, logger, inProcessGQL)
+	if err := mountMCPServer(mcpGroup, cfg, logger, inProcessGraphQLHandler(gqlHandler, browser)); err != nil {
+		return nil, err
+	}
 
 	// Public v1.
 	v1Public := r.Group("/v1")
@@ -911,7 +920,7 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		fm.DELETE("/:id", fusedMappingSyncGuard, fh.DeleteMapping)
 	}
 
-	return r
+	return r, nil
 }
 
 func anyPermissionRBACMiddleware(rbacLoader *rbac.Loader, permissions ...string) gin.HandlerFunc {
