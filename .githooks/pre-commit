@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(git rev-parse --show-toplevel)
+
+# Regenerate SDK public type stubs for sdk-guidance/references/ whenever the
+# sibling SDK checkouts are present, and stage any changes into the commit.
+if [[ -d "$repo_root/threadify-sdk" && -d "$repo_root/threadify-sdk-python" && -d "$repo_root/threadify-sdk-go" ]]; then
+    "$repo_root/scripts/sync-sdk-types.sh" >/dev/null
+    git -C "$repo_root" add -- \
+        threadify-go/skills/sdk-guidance/references/types-typescript.d.ts \
+        threadify-go/skills/sdk-guidance/references/types-python.pyi \
+        threadify-go/skills/sdk-guidance/references/types-go.txt
+fi
+
+# Run the real-world MCP + live workflow E2E suite whenever Engine, skills,
+# agent, or E2E harness files are staged.
+# - Default mode: `engine` (~30s, zero LLM cost: MCP 2026-07-28 + 7 focused Engine suites + live gRPC workflow & unhappy paths)
+# - Override mode: THREADIFY_PRECOMMIT_E2E_MODE=focused|workflow|engine
+# - Skip explicitly: THREADIFY_SKIP_E2E=1
+if [[ "${THREADIFY_SKIP_E2E:-0}" != "1" ]]; then
+    staged_relevant=$(git -C "$repo_root" diff --cached --name-only -- \
+        threadify-go/ \
+        threadify-agent/ \
+        e2e/workflow-eval/ \
+        scripts/sync-sdk-types.py \
+        scripts/sync-sdk-types.sh || true)
+
+    if [[ -n "$staged_relevant" && -f "$repo_root/e2e/workflow-eval/run_e2e.py" ]]; then
+        e2e_mode="${THREADIFY_PRECOMMIT_E2E_MODE:-engine}"
+        engine_url=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from mcp_client import load_cli_auth; print(load_cli_auth()[0])' "$repo_root/e2e/workflow-eval" 2>/dev/null || echo "${E2E_ENGINE_URL:-${THREADIFY_ENGINE_URL:-http://localhost:8080}}")
+        engine_url="${engine_url%/}"
+
+        if ! curl -sf --max-time 2 "${engine_url}/health" >/dev/null 2>&1; then
+            echo "[pre-commit] Local Threadify Engine is not reachable at ${engine_url}/health." >&2
+            echo "[pre-commit] Start the Engine to run e2e-${e2e_mode}, or commit with THREADIFY_SKIP_E2E=1." >&2
+            exit 1
+        fi
+
+        echo "[pre-commit] Running e2e-${e2e_mode} against ${engine_url}..."
+        python3 "$repo_root/e2e/workflow-eval/run_e2e.py" --mode "$e2e_mode"
+    fi
+fi

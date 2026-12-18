@@ -1,7 +1,7 @@
 # SDK releases. Pick the SDK with SDK=js, SDK=python or SDK=go.
 SDK ?=
 
-.PHONY: help sdk-version sdk-check sdk-release sdk-release-dry-run sdk-status sdk-protocol sdk-protocol-check
+.PHONY: help sdk-version sdk-check sdk-release sdk-release-dry-run sdk-status sdk-protocol sdk-protocol-check sync-sdk-types sync-sdk-types-check sync-cli-skills e2e-mcp-protocol e2e-focused e2e-workflow e2e-engine
 
 help:
 	@echo "SDK releases (SDK=js, python or go):"
@@ -12,6 +12,24 @@ help:
 	@echo "  make sdk-status SDK=python            tag, GitHub release, publish runs and registry"
 	@echo "  make sdk-protocol                    regenerate Engine and SDK protobuf bindings"
 	@echo "  make sdk-protocol-check              verify generated bindings match the shared contract"
+	@echo "  make sync-sdk-types                  regenerate SDK type stubs in sdk-guidance/references"
+	@echo "  make sync-sdk-types-check            verify SDK type stubs match sibling SDK repos"
+	@echo "  make sync-cli-skills                 sync canonical Engine skills into threadify-cli"
+	@echo ""
+	@echo "Real-world E2E (Engine + MCP + CLI + SDK):"
+	@echo "  make e2e-mcp-protocol                verify live Engine MCP 2026-07-28 protocol & skills"
+	@echo "  make e2e-focused                     run focused Engine contract suites (auth, teams, lifecycle, rulebooks, profiles/integrity, cross-SDK)"
+	@echo "  make e2e-workflow                    deterministic live workflow E2E (zero LLM cost)"
+	@echo "  make e2e-engine                      full zero-LLM Engine E2E (mcp-protocol + focused + workflow)"
+
+sync-sdk-types:
+	@scripts/sync-sdk-types.sh
+
+sync-sdk-types-check:
+	@scripts/sync-sdk-types.sh --check
+
+sync-cli-skills:
+	@$(MAKE) -C threadify-go sync-cli-skills
 
 sdk-protocol:
 	@scripts/generate-sdk-protocol.sh
@@ -33,3 +51,17 @@ sdk-release-dry-run:
 
 sdk-status:
 	@scripts/release-sdk.sh "$(SDK)" status
+
+E2E_FLAGS ?=
+
+e2e-mcp-protocol:
+	@python3 e2e/workflow-eval/run_e2e.py --mode mcp-protocol $(E2E_FLAGS)
+
+e2e-focused:
+	@python3 e2e/workflow-eval/run_e2e.py --mode focused $(E2E_FLAGS)
+
+e2e-workflow:
+	@python3 e2e/workflow-eval/run_e2e.py --mode workflow $(E2E_FLAGS)
+
+e2e-engine:
+	@python3 e2e/workflow-eval/run_e2e.py --mode engine $(E2E_FLAGS)
