@@ -264,7 +264,7 @@ func validateProfileDecisionMetric(ruleName string, dep *rulebook.ProfileRead, b
 		timeMode = metricbuilder.DecisionTimeAllTime
 	}
 	if err := metricbuilder.ValidateDecisionQueryAST(&ast, metricbuilder.DecisionCompileOptions{
-		TimeMode: timeMode, SourceMode: metricbuilder.DecisionSourceLive, PrivateKeys: privateKeys,
+		TimeMode: timeMode, PrivateKeys: privateKeys,
 	}); err != nil {
 		return fmt.Errorf("rule %q: metric %s.%s is not supported in rulebook decisions: %w", ruleName, dep.Profile, dep.Metric, err)
 	}

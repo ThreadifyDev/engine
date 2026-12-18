@@ -651,7 +651,7 @@ func (r *ThreadRepository) GetCompletedSteps(ctx context.Context, threadID strin
 	rows, err := r.pool.Query(ctx, `
 		SELECT step_name, last_updated_at
 		FROM thread_step_states
-		WHERE thread_id=$1 AND status IN ('success', 'completed')
+		WHERE thread_id=$1 AND NOT validation_pending AND status IN ('success', 'completed')
 		ORDER BY last_updated_at ASC`,
 		threadID,
 	)

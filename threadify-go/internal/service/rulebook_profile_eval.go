@@ -105,7 +105,7 @@ func compileProfileDecisionMetricQuery(b *RulebookProfileBinding, metricKey stri
 	} else if strings.TrimSpace(window) != "" {
 		return q, "", 0, nil, profileUnavailable(fmt.Sprintf("Profile %q metric %q has invalid window", b.Slug, metricKey), nil)
 	}
-	compiled, err := metricbuilder.CompileDecisionQueryAST(&ast, metricbuilder.DecisionCompileOptions{TimeMode: timeMode, SourceMode: metricbuilder.DecisionSourceLive})
+	compiled, err := metricbuilder.CompileDecisionQueryAST(&ast, metricbuilder.DecisionCompileOptions{TimeMode: timeMode})
 	if err != nil {
 		return q, "", 0, nil, profileUnavailable(fmt.Sprintf("Profile %q metric %q is unsupported for decisions", b.Slug, metricKey), err)
 	}

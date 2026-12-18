@@ -312,7 +312,7 @@ func (r *LiveThreadRepository) GetThreadWithPermissionCheck(ctx context.Context,
 }
 
 // GetStepStatus checks local mirror idempotency memory first (0 DB reads when clean),
-// falling back to thread_live_step_states on cache miss or remote mutation.
+// falling back to thread_step_states on cache miss or remote mutation.
 func (r *LiveThreadRepository) GetStepStatus(ctx context.Context, query domain.StepStatusQuery, _ ...domain.ThreadReadOptions) (string, error) {
 	if isDup, authoritative := r.mirror.CheckSeenKey(query.ThreadID, query.StepName, query.IdempotencyKey); authoritative {
 		if isDup {
@@ -324,7 +324,7 @@ func (r *LiveThreadRepository) GetStepStatus(ctx context.Context, query domain.S
 
 	var status string
 	err := r.pool.QueryRow(ctx, `
-		SELECT status FROM thread_live_step_states
+		SELECT status FROM thread_step_states
 		WHERE thread_id = $1 AND step_name = $2 AND idempotency_key = $3`,
 		query.ThreadID, query.StepName, query.IdempotencyKey,
 	).Scan(&status)
@@ -341,7 +341,7 @@ func (r *LiveThreadRepository) GetStepStatus(ctx context.Context, query domain.S
 func (r *LiveThreadRepository) GetCompletedSteps(ctx context.Context, threadID string, _ ...domain.ThreadReadOptions) ([]string, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT step_name, idempotency_key
-		FROM thread_live_step_states
+		FROM thread_step_states
 		WHERE thread_id = $1 AND NOT validation_pending AND status IN ('success', 'completed')
 		ORDER BY last_updated_at ASC`,
 		threadID,
@@ -636,12 +636,39 @@ type preparedAdvanceExtras struct {
 	stepName          string
 	invocationID      string
 	ownerID           string
+	actorService      string
+	latestContext     *string
+	startedAt         *time.Time
+	finishedAt        *time.Time
 	waitRaw           []byte
 	refKeys           []string
 	refVals           []string
 	hasNewRefs        bool
 	refs              map[string]string
 	notifyPayload     string
+}
+
+func parseOptionalRFC3339(raw string) *time.Time {
+	if raw == "" {
+		return nil
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		u := t.UTC()
+		return &u
+	}
+	return nil
+}
+
+func encodeOptionalContextJSON(ctxMap map[string]interface{}) *string {
+	if ctxMap == nil {
+		return nil
+	}
+	raw, err := json.Marshal(ctxMap)
+	if err != nil {
+		return nil
+	}
+	s := string(raw)
+	return &s
 }
 
 func (r *LiveThreadRepository) prepareAdvanceExtras(event domain.StepEvent, ownerID string) (preparedAdvanceExtras, error) {
@@ -652,6 +679,10 @@ func (r *LiveThreadRepository) prepareAdvanceExtras(event domain.StepEvent, owne
 	p.stepID, p.stepName, p.ownerID = event.StepID, event.StepName, ownerID
 	p.idempotencyKey, p.stepStatus = event.IdempotencyKey, event.Status
 	p.eventTime, p.validationPending = event.Timestamp.UTC(), event.ValidationPending
+	p.actorService = event.ServiceName
+	p.latestContext = encodeOptionalContextJSON(event.Context)
+	p.startedAt = parseOptionalRFC3339(event.StartedAt)
+	p.finishedAt = parseOptionalRFC3339(event.FinishedAt)
 	if err := p.prepareWaitBarrier(event); err != nil {
 		return p, err
 	}
@@ -689,7 +720,11 @@ func (p *preparedAdvanceExtras) prepareWaitBarrier(event domain.StepEvent) error
 
 func isDuplicateStep(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "thread_live_step_states_pkey"
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		return false
+	}
+	return pgErr.ConstraintName == "thread_step_states_thread_id_step_name_idempotency_key_key" ||
+		pgErr.ConstraintName == "thread_step_states_pkey"
 }
 
 // CommitStepEvent persists the receipt, ledger, refs and optional wait barrier
@@ -809,11 +844,17 @@ func (r *LiveThreadRepository) tryAdvanceHashWithExtrasCAS(
 		-- A duplicate key aborts the entire statement, including the ledger,
 		-- grant and refs. DO NOTHING here would silently advance the ledger.
 		ins_live AS (
-			INSERT INTO thread_live_step_states (
-				thread_id, step_name, idempotency_key, latest_step_id, status,
-				first_seen_at, last_updated_at, previous_step, actor, validation_pending
+			INSERT INTO thread_step_states (
+				id, thread_id, step_name, idempotency_key, status,
+				first_seen_at, last_updated_at, started_at, finished_at,
+				previous_step, previous_step_key, actor, actor_service, latest_context, validation_pending
 			)
-			SELECT $1, $11, $21, $10, $22, $23, $23, COALESCE(last_step_key, ''), $13, $24
+			SELECT $10, $1, $11, $21, $22, $23, $23, $27, $28,
+			       CASE WHEN POSITION(':' IN COALESCE(last_step_key, '')) > 1
+			            THEN SPLIT_PART(last_step_key, ':', 1)
+			            ELSE COALESCE(last_step_key, '')
+			       END,
+			       COALESCE(last_step_key, ''), $13, NULLIF($25::varchar, ''), $26::jsonb, $24
 			FROM upd
 		),
 		upd_grant AS (
@@ -860,6 +901,7 @@ func (r *LiveThreadRepository) tryAdvanceHashWithExtrasCAS(
 		prep.requireGrant, prep.stepID, prep.stepName, prep.invocationID, prep.ownerID, prep.waitRaw, prep.needsWait,
 		prep.refKeys, prep.refVals, prep.hasNewRefs, waitChangesChannel, prep.notifyPayload,
 		prep.idempotencyKey, prep.stepStatus, prep.eventTime, prep.validationPending,
+		prep.actorService, prep.latestContext, prep.startedAt, prep.finishedAt,
 	).Scan(&updated, &newVer, &fresh.lastHash, &fresh.count, &fresh.status, &grantExists, &grantOK, new(interface{}))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, threadHashState{}, errors.New("Thread not found")

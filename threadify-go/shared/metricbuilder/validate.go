@@ -20,7 +20,7 @@ var (
 	sqlBlockCommentRe  = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	sqlLineCommentRe   = regexp.MustCompile(`(?m)--[^\n]*$`)
 	sqlStringLiteralRe = regexp.MustCompile(`'(?:''|[^'])*'`)
-	threadTablesRe     = regexp.MustCompile(`(?i)\b(threads|thread_step_states|thread_live_step_states|thread_refs|thread_activities|thread_notifications|thread_tags|thread_validations|step_substeps)\b`)
+	threadTablesRe     = regexp.MustCompile(`(?i)\b(threads|thread_step_states|thread_refs|thread_activities|thread_notifications|thread_tags|thread_validations|step_substeps)\b`)
 	teamIDsParamRe     = regexp.MustCompile(`(?i)@team_ids\b`)
 )
 

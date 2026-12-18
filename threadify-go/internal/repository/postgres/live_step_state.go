@@ -79,7 +79,7 @@ func terminalThreadStepResult(threadStatus, stepName string) *domain.StepStateRe
 }
 
 // CommitCodeRulebookStep atomically commits a code-rulebook step in ONE single
-// PostgreSQL round-trip: appends to thread_live_steps, upserts thread_live_step_states,
+// PostgreSQL round-trip: appends to thread_live_steps, upserts thread_step_states,
 // bumps threads.state_version/success_order, publishes the waitFor result (clearing
 // the pending barrier and consuming any active grant), and sends a tagged pg_notify.
 func (r *LiveStepStateRepository) CommitCodeRulebookStep(
@@ -143,25 +143,37 @@ func (r *LiveStepStateRepository) commitCodeRulebookStep(
 			FOR NO KEY UPDATE
 		),
 		ins AS (
-			INSERT INTO thread_live_step_states (
-				thread_id, step_name, idempotency_key, latest_step_id, status,
-				retry_count, first_seen_at, last_updated_at, previous_step, actor
+			INSERT INTO thread_step_states (
+				id, thread_id, step_name, idempotency_key, status,
+				retry_count, first_seen_at, last_updated_at, started_at, finished_at,
+				previous_step, previous_step_key, actor, actor_service, latest_context, required_steps, validation_pending
 			)
-			SELECT t.id, $2::varchar, $3::varchar, $4::varchar, $5::varchar, 0, $6, $6, t.last_step_key, $7::varchar
+			SELECT $4::varchar, t.id, $2::varchar, $3::varchar, $5::varchar, 0, $6, $6, $21, $22,
+			       CASE WHEN POSITION(':' IN COALESCE(t.last_step_key, '')) > 1
+			            THEN SPLIT_PART(t.last_step_key, ':', 1)
+			            ELSE COALESCE(t.last_step_key, '')
+			       END,
+			       COALESCE(t.last_step_key, ''), $7::varchar, NULLIF($19::varchar, ''), NULLIF($24::text, '')::jsonb, $23::jsonb, false
 			FROM t
 			WHERE t.status = `+domain.SQLThreadStatusActive+`
 			ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
-				latest_step_id = EXCLUDED.latest_step_id,
+				id = EXCLUDED.id,
 				status = EXCLUDED.status,
 				validation_pending = false,
-				retry_count = thread_live_step_states.retry_count +
-					CASE WHEN thread_live_step_states.latest_step_id = EXCLUDED.latest_step_id THEN 0 ELSE 1 END,
+				retry_count = thread_step_states.retry_count +
+					CASE WHEN thread_step_states.id = EXCLUDED.id THEN 0 ELSE 1 END,
 				last_updated_at = EXCLUDED.last_updated_at,
+				started_at = COALESCE(EXCLUDED.started_at, thread_step_states.started_at),
+				finished_at = COALESCE(EXCLUDED.finished_at, thread_step_states.finished_at),
 				previous_step = EXCLUDED.previous_step,
-				actor = EXCLUDED.actor
-			WHERE thread_live_step_states.validation_pending
-			   OR thread_live_step_states.latest_step_id <> EXCLUDED.latest_step_id
-			RETURNING retry_count, first_seen_at, previous_step
+				previous_step_key = EXCLUDED.previous_step_key,
+				actor = EXCLUDED.actor,
+				actor_service = COALESCE(NULLIF(EXCLUDED.actor_service, ''), thread_step_states.actor_service),
+				latest_context = COALESCE(EXCLUDED.latest_context, thread_step_states.latest_context),
+				required_steps = COALESCE(EXCLUDED.required_steps, thread_step_states.required_steps)
+			WHERE thread_step_states.validation_pending
+			   OR thread_step_states.id <> EXCLUDED.id
+			RETURNING retry_count, first_seen_at, previous_step_key
 		),
 		step_log AS (
 			INSERT INTO thread_live_steps (thread_id, step_json)
@@ -212,21 +224,37 @@ func (r *LiveStepStateRepository) commitCodeRulebookStep(
 			SELECT rs.* FROM (`+JobRunRecordsetSQL("$18::jsonb")+`) rs
 			WHERE EXISTS (SELECT 1 FROM ins)
 			ON CONFLICT (company_id, job_name, trigger_event_id) DO NOTHING
+		),
+		ins_ctx AS (
+			INSERT INTO thread_successful_contexts (
+				thread_id, step_name, step_id, validation_order, context
+			)
+			SELECT t.id, $2::varchar, $4::varchar, (SELECT success_order FROM upd), NULLIF($20::text, '')::jsonb
+			FROM t
+			WHERE EXISTS (SELECT 1 FROM upd)
+			  AND $5::varchar = 'success'
+			  AND $20::text <> ''
+			ON CONFLICT (thread_id, step_name) DO UPDATE SET
+				step_id          = EXCLUDED.step_id,
+				validation_order = EXCLUDED.validation_order,
+				context          = EXCLUDED.context
+			WHERE (EXCLUDED.validation_order, EXCLUDED.step_id) > (thread_successful_contexts.validation_order, thread_successful_contexts.step_id)
 		)
 		SELECT t.status,
 		       COALESCE((SELECT retry_count FROM ins), 0),
 		       COALESCE((SELECT first_seen_at FROM ins), $6),
-		       COALESCE((SELECT previous_step FROM ins), ''),
+		       COALESCE((SELECT previous_step_key FROM ins), ''),
 		       COALESCE((SELECT success_order FROM upd), 0),
 		       COALESCE((SELECT state_version FROM upd), t.state_version),
 		       COALESCE((SELECT seq FROM step_log), 0),
- (SELECT required_steps FROM gr),
+		       (SELECT required_steps FROM gr),
 		       CASE WHEN EXISTS (SELECT 1 FROM ins) THEN pg_notify($16, $17) END
 		FROM t`,
 		params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
 		finalStatus, ts, params.Actor, nowMicro, stepKey,
 		stepJSON, waitResult.InvocationID, waitResult.Decision, waitJSON, pendingState,
 		clearBarrier, waitChangesChannel, notifyPayload, jobRunsParam(params.JobRunsJSON),
+		params.ActorService, params.RawContext, params.StartedAt, params.FinishedAt, jobRunsParam(params.RequiredStepsJSON), params.LatestContext,
 	).Scan(&threadStatus, &retryCount, &firstSeen, &prevStep, &newSuccessOrder, &newStateVer, &stepSeq, &grantRequirements, new(interface{}))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("thread not found: %s", params.ThreadID)
@@ -323,21 +351,35 @@ func (r *LiveStepStateRepository) validateOpenGraphStepState(
 			FOR NO KEY UPDATE
 		),
 		ins AS (
-			INSERT INTO thread_live_step_states (
-				thread_id, step_name, idempotency_key, latest_step_id, status,
-				retry_count, first_seen_at, last_updated_at, previous_step, actor
+			INSERT INTO thread_step_states (
+				id, thread_id, step_name, idempotency_key, status,
+				retry_count, first_seen_at, last_updated_at, started_at, finished_at,
+				previous_step, previous_step_key, actor, actor_service, latest_context, required_steps, validation_pending
 			)
-			SELECT t.id, $2::varchar, $3::varchar, $4::varchar, $5::varchar, 0, $6, $6, t.last_step_key, $7::varchar
+			SELECT $4::varchar, t.id, $2::varchar, $3::varchar, $5::varchar, 0, $6, $6, $12, $13,
+			       CASE WHEN POSITION(':' IN COALESCE(t.last_step_key, '')) > 1
+			            THEN SPLIT_PART(t.last_step_key, ':', 1)
+			            ELSE COALESCE(t.last_step_key, '')
+			       END,
+			       COALESCE(t.last_step_key, ''), $7::varchar, NULLIF($10::varchar, ''), NULLIF($15::text, '')::jsonb, $14::jsonb, false
 			FROM t
 			WHERE t.status = `+domain.SQLThreadStatusActive+`
 			ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
-				latest_step_id = EXCLUDED.latest_step_id,
+				id = EXCLUDED.id,
 				status = EXCLUDED.status,
-				retry_count = thread_live_step_states.retry_count + 1,
+				validation_pending = false,
+				retry_count = thread_step_states.retry_count +
+					CASE WHEN thread_step_states.id = EXCLUDED.id THEN 0 ELSE 1 END,
 				last_updated_at = EXCLUDED.last_updated_at,
+				started_at = COALESCE(EXCLUDED.started_at, thread_step_states.started_at),
+				finished_at = COALESCE(EXCLUDED.finished_at, thread_step_states.finished_at),
 				previous_step = EXCLUDED.previous_step,
-				actor = EXCLUDED.actor
-			RETURNING retry_count, first_seen_at, previous_step
+				previous_step_key = EXCLUDED.previous_step_key,
+				actor = EXCLUDED.actor,
+				actor_service = COALESCE(NULLIF(EXCLUDED.actor_service, ''), thread_step_states.actor_service),
+				latest_context = COALESCE(EXCLUDED.latest_context, thread_step_states.latest_context),
+				required_steps = COALESCE(EXCLUDED.required_steps, thread_step_states.required_steps)
+			RETURNING retry_count, first_seen_at, previous_step_key
 		),
 		upd AS (
 			UPDATE threads
@@ -350,15 +392,31 @@ func (r *LiveStepStateRepository) validateOpenGraphStepState(
 			  AND t.status = `+domain.SQLThreadStatusActive+`
 			  AND $5::varchar = 'success'
 			RETURNING threads.success_order
+		),
+		ins_ctx AS (
+			INSERT INTO thread_successful_contexts (
+				thread_id, step_name, step_id, validation_order, context
+			)
+			SELECT t.id, $2::varchar, $4::varchar, (SELECT success_order FROM upd), NULLIF($11::text, '')::jsonb
+			FROM t
+			WHERE EXISTS (SELECT 1 FROM upd)
+			  AND $5::varchar = 'success'
+			  AND $11::text <> ''
+			ON CONFLICT (thread_id, step_name) DO UPDATE SET
+				step_id          = EXCLUDED.step_id,
+				validation_order = EXCLUDED.validation_order,
+				context          = EXCLUDED.context
+			WHERE (EXCLUDED.validation_order, EXCLUDED.step_id) > (thread_successful_contexts.validation_order, thread_successful_contexts.step_id)
 		)
 		SELECT t.status,
 		       COALESCE((SELECT retry_count FROM ins), 0),
 		       COALESCE((SELECT first_seen_at FROM ins), $6),
-		       COALESCE((SELECT previous_step FROM ins), ''),
+		       COALESCE((SELECT previous_step_key FROM ins), ''),
 		       COALESCE((SELECT success_order FROM upd), 0)
 		FROM t`,
 		params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
 		finalStatus, ts, params.Actor, nowMicro, stepKey,
+		params.ActorService, params.RawContext, params.StartedAt, params.FinishedAt, jobRunsParam(params.RequiredStepsJSON), params.LatestContext,
 	).Scan(&threadStatus, &retryCount, &firstSeen, &prevStep, &newSuccessOrder)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("thread not found: %s", params.ThreadID)
@@ -461,8 +519,8 @@ func (r *LiveStepStateRepository) validateGraphConstrainedStepState(
 			FOR NO KEY UPDATE
 		),
 		ex AS (
-			SELECT retry_count, first_seen_at
-			FROM thread_live_step_states
+			SELECT id, retry_count, first_seen_at
+			FROM thread_step_states
 			WHERE thread_id = $1 AND step_name = $2 AND idempotency_key = $3
 		),
 		missing_reqs AS (
@@ -480,9 +538,12 @@ func (r *LiveStepStateRepository) validateGraphConstrainedStepState(
 				t.status AS thread_status,
 				t.last_step_key,
 				t.prev_step_name,
-				CASE WHEN EXISTS (SELECT 1 FROM ex) THEN (SELECT retry_count FROM ex) + 1 ELSE 0 END AS retry_cnt,
+				CASE WHEN EXISTS (SELECT 1 FROM ex)
+					THEN (SELECT retry_count FROM ex) + CASE WHEN (SELECT id FROM ex) = $4::varchar THEN 0 ELSE 1 END
+					ELSE 0
+				END AS retry_cnt,
 				COALESCE((SELECT first_seen_at FROM ex), $6::timestamptz) AS first_seen,
-				($10::int > 0 AND (CASE WHEN EXISTS (SELECT 1 FROM ex) THEN (SELECT retry_count FROM ex) + 1 ELSE 0 END) > $10::int) AS retry_exceeded,
+				($10::int > 0 AND (CASE WHEN EXISTS (SELECT 1 FROM ex) THEN (SELECT retry_count FROM ex) + CASE WHEN (SELECT id FROM ex) = $4::varchar THEN 0 ELSE 1 END ELSE 0 END) > $10::int) AS retry_exceeded,
 				(t.last_step_key <> '' AND t.prev_step_name = ANY($11::text[])) AS bad_transition,
 				EXISTS (SELECT 1 FROM missing_reqs) AS has_missing,
 				GREATEST(t.success_order + 1, $8::bigint) AS next_ord
@@ -499,22 +560,31 @@ func (r *LiveStepStateRepository) validateGraphConstrainedStepState(
 			FROM eval
 		),
 		ins_state AS (
-			INSERT INTO thread_live_step_states (
-				thread_id, step_name, idempotency_key, latest_step_id, status,
-				retry_count, first_seen_at, last_updated_at, previous_step, actor
+			INSERT INTO thread_step_states (
+				id, thread_id, step_name, idempotency_key, status,
+				retry_count, first_seen_at, last_updated_at, started_at, finished_at,
+				previous_step, previous_step_key, actor, actor_service, latest_context, required_steps, validation_pending
 			)
 			SELECT
-				d.id, $2::varchar, $3::varchar, $4::varchar, d.final_status,
-				d.retry_cnt, d.first_seen, $6::timestamptz, d.last_step_key, $7::varchar
+				$4::varchar, d.id, $2::varchar, $3::varchar, d.final_status,
+				d.retry_cnt, d.first_seen, $6::timestamptz, $16, $17,
+				d.prev_step_name, d.last_step_key, $7::varchar, NULLIF($15::varchar, ''), NULLIF($19::text, '')::jsonb, $18::jsonb, false
 			FROM decided d
 			WHERE d.thread_status = `+domain.SQLThreadStatusActive+`
 			ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
-				latest_step_id  = EXCLUDED.latest_step_id,
-				status          = EXCLUDED.status,
-				retry_count     = EXCLUDED.retry_count,
-				last_updated_at = EXCLUDED.last_updated_at,
-				previous_step   = EXCLUDED.previous_step,
-				actor           = EXCLUDED.actor
+				id                = EXCLUDED.id,
+				status            = EXCLUDED.status,
+				validation_pending = false,
+				retry_count       = EXCLUDED.retry_count,
+				last_updated_at   = EXCLUDED.last_updated_at,
+				started_at        = COALESCE(EXCLUDED.started_at, thread_step_states.started_at),
+				finished_at       = COALESCE(EXCLUDED.finished_at, thread_step_states.finished_at),
+				previous_step     = EXCLUDED.previous_step,
+				previous_step_key = EXCLUDED.previous_step_key,
+				actor             = EXCLUDED.actor,
+				actor_service     = COALESCE(NULLIF(EXCLUDED.actor_service, ''), thread_step_states.actor_service),
+				latest_context    = COALESCE(EXCLUDED.latest_context, thread_step_states.latest_context),
+				required_steps    = COALESCE(EXCLUDED.required_steps, thread_step_states.required_steps)
 		),
 		upd_thread AS (
 			UPDATE threads
@@ -560,6 +630,7 @@ func (r *LiveStepStateRepository) validateGraphConstrainedStepState(
 		params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
 		params.Status, ts, params.Actor, nowMicro, stepKey,
 		params.MaxRetries, disallowedFromSteps, params.RequiredSteps, baseHasCritical, params.RawContext,
+		params.ActorService, params.StartedAt, params.FinishedAt, jobRunsParam(params.RequiredStepsJSON), params.LatestContext,
 	).Scan(
 		&threadStatus, &lastStepKey, &prevStepName, &retryCount, &existingFirstSeen,
 		&retryExceeded, &invalidTransition, &missingReqs, &hasCritical, &finalStatus, &newSuccessOrder,
@@ -583,6 +654,26 @@ func (r *LiveStepStateRepository) validateGraphConstrainedStepState(
 		FirstSeenAt:          existingFirstSeen.Format(time.RFC3339Nano),
 		PreviousStep:         lastStepKey,
 	}, nil
+}
+
+// UpdateStepRequiredSteps persists merged grant+request required steps on a committed step.
+func (r *LiveStepStateRepository) UpdateStepRequiredSteps(
+	ctx context.Context, threadID, stepName, idempotencyKey string, requiredSteps []rulebook.RequiredStep,
+) error {
+	if len(requiredSteps) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(requiredSteps)
+	if err != nil {
+		return err
+	}
+	_, err = r.pool.Exec(ctx, `
+		UPDATE thread_step_states
+		SET required_steps = $4::jsonb
+		WHERE thread_id = $1 AND step_name = $2 AND idempotency_key = $3`,
+		threadID, stepName, idempotencyKey, string(raw),
+	)
+	return err
 }
 
 // GetStepsWithPermissionCheck delegates to PostgreSQL step states with actor

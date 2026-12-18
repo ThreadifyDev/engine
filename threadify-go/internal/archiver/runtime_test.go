@@ -43,7 +43,6 @@ func testRuntime(t *testing.T) (*Runtime, *MockJetStreamPublisher, *gomock.Contr
 	cfg := &config.Config{}
 	cfg.Archiver.Streams.BatchSize = 3
 	cfg.Archiver.Streams.BlockTimeout = time.Hour
-	cfg.Archiver.Streams.StepStateFlushInterval = time.Hour
 	cfg.NATS.ArchiverMaxDeliver = -1
 	cfg.NATS.ArchiverAckWaitSeconds = 30
 	js := NewMockJetStreamPublisher(ctrl)

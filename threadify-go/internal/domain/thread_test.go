@@ -21,15 +21,15 @@ func parseSQLQuotedList(raw string) []string {
 
 func TestThreadStatusLifecyclePredicates(t *testing.T) {
 	cases := []struct {
-		status           ThreadStatus
-		valid            bool
-		terminal         bool
-		open             bool
-		acceptsSteps     bool
-		canEnd           bool
-		endUser          bool
-		endSystem        bool
-		recordsClosedAt  bool
+		status          ThreadStatus
+		valid           bool
+		terminal        bool
+		open            bool
+		acceptsSteps    bool
+		canEnd          bool
+		endUser         bool
+		endSystem       bool
+		recordsClosedAt bool
 	}{
 		{ThreadStatusActive, true, false, true, true, true, false, false, false},
 		{ThreadStatusCompleted, true, true, false, false, false, true, true, false},

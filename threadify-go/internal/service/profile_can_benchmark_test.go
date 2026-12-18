@@ -50,9 +50,9 @@ func BenchmarkProfileCanPostgres(b *testing.B) {
 		INSERT INTO thread_refs(thread_id,ref_key,ref_value)
 			SELECT 'h'||i,'customer_id',CASE WHEN i<=10000 THEN 'large' WHEN i<=10010 THEN 'small' ELSE 'other'||i END
 			FROM generate_series(1,20000) i;
-		INSERT INTO thread_live_step_states(thread_id,step_name,idempotency_key,latest_step_id,status,first_seen_at,last_updated_at)
-			SELECT id,'issue_refund','k1','s'||id,'success',NOW()-interval '1 day',NOW()-interval '1 day' FROM threads;
-		ANALYZE threads; ANALYZE thread_teams; ANALYZE thread_refs; ANALYZE thread_live_step_states;`)
+		INSERT INTO thread_step_states(id,thread_id,step_name,idempotency_key,status,first_seen_at,last_updated_at)
+			SELECT 's'||id,id,'issue_refund','k1','success',NOW()-interval '1 day',NOW()-interval '1 day' FROM threads;
+		ANALYZE threads; ANALYZE thread_teams; ANALYZE thread_refs; ANALYZE thread_step_states;`)
 	require.NoError(b, err)
 	for _, tc := range []struct {
 		name, rule, customer string

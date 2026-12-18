@@ -731,7 +731,9 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		last_updated_at TIMESTAMP(6) NOT NULL,    -- Last update timestamp
 		started_at TIMESTAMP(6),                  -- When step execution started
 		finished_at TIMESTAMP(6),                 -- When step execution finished
-		previous_step VARCHAR(255),            -- Previous step name for transition tracking
+		previous_step VARCHAR(512),            -- Previous step name for transition tracking
+		previous_step_key VARCHAR(512) NOT NULL DEFAULT '', -- Composite stepName:idempotencyKey
+		validation_pending BOOLEAN NOT NULL DEFAULT false,  -- True while rule validation is in flight
 		actor VARCHAR(255),                    -- User who recorded this step (for .own permission filtering)
 		created_at TIMESTAMP(6) NOT NULL DEFAULT NOW(),
 		UNIQUE(thread_id, step_name, idempotency_key)
@@ -748,6 +750,9 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	-- Add started_at and finished_at columns (migration for timing data)
 	ALTER TABLE thread_step_states ADD COLUMN IF NOT EXISTS started_at TIMESTAMP(6);
 	ALTER TABLE thread_step_states ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP(6);
+	ALTER TABLE thread_step_states ADD COLUMN IF NOT EXISTS validation_pending BOOLEAN NOT NULL DEFAULT false;
+	ALTER TABLE thread_step_states ADD COLUMN IF NOT EXISTS previous_step_key VARCHAR(512) NOT NULL DEFAULT '';
+	ALTER TABLE thread_step_states ALTER COLUMN previous_step TYPE VARCHAR(512);
 
 	-- Migration: Update existing timestamp columns to use microsecond precision
 	DO $$ 
@@ -833,6 +838,14 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	CREATE INDEX IF NOT EXISTS idx_step_states_thread_actor 
 		ON thread_step_states(thread_id, actor)
 		WHERE actor IS NOT NULL;
+
+	-- For synchronous rulebook and profile decision queries
+	CREATE INDEX IF NOT EXISTS idx_thread_step_states_decision
+		ON thread_step_states(thread_id, step_name, status, last_updated_at DESC)
+		WHERE NOT validation_pending;
+	CREATE INDEX IF NOT EXISTS idx_thread_step_states_step_time
+		ON thread_step_states(step_name, status, last_updated_at DESC, thread_id)
+		WHERE NOT validation_pending;
 
 	-- Enhanced indexes for thread_activities to support GraphQL stepHistory query
 	-- For stepHistory query with step_id filtering (critical performance!)
@@ -920,26 +933,44 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_thread_denials_thread_seq ON thread_denials(thread_id, seq DESC);
 
-	CREATE TABLE IF NOT EXISTS thread_live_step_states (
-		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-		step_name VARCHAR(255) NOT NULL,
-		idempotency_key VARCHAR(255) NOT NULL,
-		latest_step_id VARCHAR(255) NOT NULL,
-		validation_pending BOOLEAN NOT NULL DEFAULT false,
-		status VARCHAR(50) NOT NULL,
-		retry_count INT NOT NULL DEFAULT 0,
-		first_seen_at TIMESTAMP(6) NOT NULL,
-		last_updated_at TIMESTAMP(6) NOT NULL,
-		previous_step VARCHAR(512) NOT NULL DEFAULT '',
-		actor VARCHAR(255) NOT NULL DEFAULT '',
-		PRIMARY KEY (thread_id, step_name, idempotency_key)
-	);
-	CREATE INDEX IF NOT EXISTS idx_thread_live_step_states_status
-		ON thread_live_step_states(thread_id, status);
-	CREATE INDEX IF NOT EXISTS idx_thread_live_step_states_decision
-		ON thread_live_step_states(thread_id, step_name, status, last_updated_at DESC) WHERE NOT validation_pending;
-	CREATE INDEX IF NOT EXISTS idx_thread_live_step_states_step_time
-		ON thread_live_step_states(step_name, status, last_updated_at DESC, thread_id) WHERE NOT validation_pending;
+	-- Collapse legacy thread_live_step_states into unified thread_step_states
+	DO $$
+	BEGIN
+		IF to_regclass('public.thread_live_step_states') IS NOT NULL THEN
+			INSERT INTO thread_step_states (
+				id, thread_id, step_name, idempotency_key, status,
+				retry_count, first_seen_at, last_updated_at,
+				previous_step, previous_step_key, actor, validation_pending
+			)
+			SELECT
+				latest_step_id, thread_id, step_name, idempotency_key, status,
+				retry_count, first_seen_at, last_updated_at,
+				CASE WHEN POSITION(':' IN previous_step) > 1
+					THEN SPLIT_PART(previous_step, ':', 1)
+					ELSE previous_step
+				END,
+				previous_step, actor, validation_pending
+			FROM thread_live_step_states
+			ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
+				validation_pending = EXCLUDED.validation_pending,
+				previous_step_key = COALESCE(NULLIF(thread_step_states.previous_step_key, ''), EXCLUDED.previous_step_key);
+
+			DROP TABLE thread_live_step_states;
+		END IF;
+	END $$;
+
+	-- Step state rows follow their thread. The collapsed live table cascaded on
+	-- thread delete; restore that guarantee after clearing orphaned rows.
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'thread_step_states_thread_fk') THEN
+			DELETE FROM thread_step_states s
+			WHERE NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = s.thread_id);
+			ALTER TABLE thread_step_states
+				ADD CONSTRAINT thread_step_states_thread_fk
+				FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE CASCADE;
+		END IF;
+	END $$;
 
 	CREATE TABLE IF NOT EXISTS thread_step_grants (
 		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -1300,6 +1331,16 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 		UNIQUE (entity_profile_type_id, metric_key)
 	);
+	ALTER TABLE entity_profile_type_metrics
+		ADD COLUMN IF NOT EXISTS metric_key VARCHAR(120) NOT NULL DEFAULT '',
+		ADD COLUMN IF NOT EXISTS unit VARCHAR(64),
+		ADD COLUMN IF NOT EXISTS query_ast JSONB NOT NULL DEFAULT '{}'::jsonb,
+		ADD COLUMN IF NOT EXISTS compiled_sql TEXT NOT NULL DEFAULT '',
+		ADD COLUMN IF NOT EXISTS bound_params JSONB NOT NULL DEFAULT '{}'::jsonb;
+	ALTER TABLE entity_profile_type_metrics
+		DROP COLUMN IF EXISTS metrics_template_id,
+		DROP COLUMN IF EXISTS parameters,
+		DROP COLUMN IF EXISTS custom_definition;
 
 	CREATE TABLE IF NOT EXISTS entity_profile_type_versions (
 		id VARCHAR(255) PRIMARY KEY,

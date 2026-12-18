@@ -40,7 +40,7 @@ func TestArchivalStreamsRetainBacklogAndReclaimAcknowledgedSpace(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	require.NoError(t, c.InitStreams(ctx))
-	for _, name := range []string{StreamActivityLog, StreamThreadMetadata, StreamThreadAccess, StreamThreadValidations, StreamThreadNotifications, StreamStepState} {
+	for _, name := range []string{StreamActivityLog, StreamThreadMetadata, StreamThreadAccess, StreamThreadValidations, StreamThreadNotifications} {
 		stream, err := c.js.Stream(ctx, name)
 		require.NoError(t, err)
 		cfg := stream.CachedInfo().Config
@@ -135,8 +135,8 @@ func TestStepPublishSignalsOnlyItsThread(t *testing.T) {
 	defer sub.Unsubscribe()
 	require.NoError(t, c.Conn().FlushWithContext(ctx))
 	p := NewArchivalPublisher(c, zap.NewNop())
-	require.NoError(t, p.PublishStepState(ctx, map[string]interface{}{"threadId": "thread-b", "stepName": "other"}))
-	require.NoError(t, p.PublishStepState(ctx, map[string]interface{}{"threadId": "thread-a", "stepName": "match"}))
+	p.SignalStepCommitted("thread-b", "other", "", "")
+	p.SignalStepCommitted("thread-a", "match", "", "")
 	msg, err := sub.NextMsg(time.Second)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"type":"state.step","stepName":"match","idempotencyKey":"","actor":""}`, string(msg.Data))

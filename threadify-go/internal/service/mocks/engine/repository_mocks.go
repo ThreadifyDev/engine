@@ -950,18 +950,16 @@ func (m *MockActivityArchiveRepository) EXPECT() *MockActivityArchiveRepositoryM
 	return m.recorder
 }
 
-// ArchiveStepState mocks base method.
-func (m *MockActivityArchiveRepository) ArchiveStepState(ctx context.Context, stepState *domain.StepStateSnapshot) error {
+// SignalStepCommitted mocks base method.
+func (m *MockActivityArchiveRepository) SignalStepCommitted(ctx context.Context, threadID, stepName, idempotencyKey, actor string) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ArchiveStepState", ctx, stepState)
-	ret0, _ := ret[0].(error)
-	return ret0
+	m.ctrl.Call(m, "SignalStepCommitted", ctx, threadID, stepName, idempotencyKey, actor)
 }
 
-// ArchiveStepState indicates an expected call of ArchiveStepState.
-func (mr *MockActivityArchiveRepositoryMockRecorder) ArchiveStepState(ctx, stepState interface{}) *gomock.Call {
+// SignalStepCommitted indicates an expected call of SignalStepCommitted.
+func (mr *MockActivityArchiveRepositoryMockRecorder) SignalStepCommitted(ctx, threadID, stepName, idempotencyKey, actor interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ArchiveStepState", reflect.TypeOf((*MockActivityArchiveRepository)(nil).ArchiveStepState), ctx, stepState)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SignalStepCommitted", reflect.TypeOf((*MockActivityArchiveRepository)(nil).SignalStepCommitted), ctx, threadID, stepName, idempotencyKey, actor)
 }
 
 // ArchiveThreadMetadata mocks base method.
@@ -1030,18 +1028,16 @@ func (m *MockActivityRepository) EXPECT() *MockActivityRepositoryMockRecorder {
 	return m.recorder
 }
 
-// ArchiveStepState mocks base method.
-func (m *MockActivityRepository) ArchiveStepState(ctx context.Context, stepState *domain.StepStateSnapshot) error {
+// SignalStepCommitted mocks base method.
+func (m *MockActivityRepository) SignalStepCommitted(ctx context.Context, threadID, stepName, idempotencyKey, actor string) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ArchiveStepState", ctx, stepState)
-	ret0, _ := ret[0].(error)
-	return ret0
+	m.ctrl.Call(m, "SignalStepCommitted", ctx, threadID, stepName, idempotencyKey, actor)
 }
 
-// ArchiveStepState indicates an expected call of ArchiveStepState.
-func (mr *MockActivityRepositoryMockRecorder) ArchiveStepState(ctx, stepState interface{}) *gomock.Call {
+// SignalStepCommitted indicates an expected call of SignalStepCommitted.
+func (mr *MockActivityRepositoryMockRecorder) SignalStepCommitted(ctx, threadID, stepName, idempotencyKey, actor interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ArchiveStepState", reflect.TypeOf((*MockActivityRepository)(nil).ArchiveStepState), ctx, stepState)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SignalStepCommitted", reflect.TypeOf((*MockActivityRepository)(nil).SignalStepCommitted), ctx, threadID, stepName, idempotencyKey, actor)
 }
 
 // ArchiveThreadMetadata mocks base method.

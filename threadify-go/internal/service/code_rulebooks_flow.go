@@ -29,6 +29,14 @@ type codeRulebookStepCommitter interface {
 	) (*domain.StepStateResult, error)
 }
 
+type stepRequiredStepsUpdater interface {
+	UpdateStepRequiredSteps(
+		ctx context.Context,
+		threadID, stepName, idempotencyKey string,
+		requiredSteps []rulebook.RequiredStep,
+	) error
+}
+
 func (s *NotificationService) evaluateCodeRulebookStep(
 	ctx context.Context,
 	rb *rulebook.Bundle,
@@ -317,31 +325,8 @@ func (s *NotificationService) archiveCodeRulebookCommit(
 	if err := s.activityRepo.ArchiveValidationResults(ctx, threadID, stepID, stepName, idempotencyKey, notifications, status, hasCriticalViolation || result.HasCriticalViolation); err != nil {
 		s.logger.Error("failed to archive validation results", zap.Error(err))
 	}
-	s.archiveCodeRulebookStepSnapshot(ctx, threadID, stepID, stepName, ownerID, idempotencyKey, req, eventTimestamp, result)
+	s.activityRepo.SignalStepCommitted(ctx, threadID, stepName, idempotencyKey, ownerID)
 	s.cacheManager.ClearThreadCache(threadID)
-}
-
-func (s *NotificationService) archiveCodeRulebookStepSnapshot(
-	ctx context.Context,
-	threadID, stepID, stepName, ownerID, idempotencyKey string,
-	req *domain.RecordEventCmd,
-	eventTimestamp time.Time,
-	result *domain.StepStateResult,
-) {
-	firstSeenAt := result.FirstSeenAt
-	if firstSeenAt == "" {
-		firstSeenAt = eventTimestamp.Format(time.RFC3339Nano)
-	}
-	snapshot := buildStepStateSnapshot(stepID, threadID, stepName, idempotencyKey, result.Status, ownerID, req, result.RetryCount, firstSeenAt, extractStepName(result.PreviousStep), eventTimestamp)
-	if result.Status == StepStatusSuccess && !result.HasCriticalViolation {
-		snapshot.SuccessOrder = result.SuccessOrder
-		if rawCtx, marshalErr := json.Marshal(req.Context); marshalErr == nil {
-			snapshot.SuccessContext = string(rawCtx)
-		}
-	}
-	if err := s.activityRepo.ArchiveStepState(ctx, snapshot); err != nil {
-		s.logger.Error("failed to archive step state", zap.Error(err))
-	}
 }
 
 // processCodeRulebookCommit executes the merged single-round-trip Postgres commit
@@ -360,6 +345,7 @@ func (s *NotificationService) processCodeRulebookCommit(
 	summary := summarizeCodeRulebookViolations(stepName, notifications)
 	eventTimestamp := recordEventTimestamp(req)
 	params := buildValidateStepParams(threadID, stepID, stepName, idempotencyKey, originalStatus, ownerID, false, summary.existingViolations, openRulebookGraph(), eventTimestamp)
+	populateValidateStepMetadata(&params, req)
 	params.InvocationID = req.InvocationID
 	if len(jobRuns) > 0 {
 		raw, err := postgres.JobRunInsertRows(jobRuns)
@@ -399,6 +385,11 @@ func (s *NotificationService) processCodeRulebookCommit(
 		combined.AddRequirements(result.GrantRequirements)
 		combined.AddRequirements(req.RequiredSteps)
 		req.RequiredSteps = combined.RequiredSteps
+		if updater, ok := committer.(stepRequiredStepsUpdater); ok {
+			if err := updater.UpdateStepRequiredSteps(ctx, threadID, stepName, idempotencyKey, req.RequiredSteps); err != nil {
+				s.logger.Error("failed to update step required_steps", zap.String("thread_id", threadID), zap.Error(err))
+			}
+		}
 	}
 	executionNotif, validationNotif := buildCodeRulebookCommitNotifications(
 		threadID, stepID, stepName, ownerID, thread.RulebookName, originalStatus, idempotencyKey, req.Context, summary, eventTimestamp,

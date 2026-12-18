@@ -239,7 +239,6 @@ func TestRulebookBenchmark(t *testing.T) {
 			"supabase.url":                                  "",
 			"rate_limit.ip_rate_limit_enabled":              false,
 			"logging.level":                                 "warn",
-			"archiver.streams.step_state_flush_interval_ms": 100,
 		} {
 			v.Set(k, val)
 		}

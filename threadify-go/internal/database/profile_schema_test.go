@@ -24,6 +24,34 @@ func TestProfileMetricSchemaPostgres(t *testing.T) {
 	require.Equal(t, []string{"bound_params", "compiled_sql", "created_at", "entity_profile_type_id", "id", "metric_key", "name", "query_ast", "unit"}, columns)
 }
 
+func TestProfileMetricSchemaLegacyUpgradePostgres(t *testing.T) {
+	pool, db := isolatedSchemaPool(t)
+	ctx := t.Context()
+	require.NoError(t, db.InitSchema(ctx))
+	// Simulate an older database whose entity_profile_type_metrics table lacks compiled_sql / bound_params.
+	_, err := pool.Exec(ctx, `
+		DROP TABLE entity_profile_type_metrics;
+		CREATE TABLE entity_profile_type_metrics (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			entity_profile_type_id VARCHAR(255) NOT NULL REFERENCES entity_profile_type(id) ON DELETE CASCADE,
+			metrics_template_id VARCHAR(255),
+			name VARCHAR(255),
+			parameters JSONB NOT NULL DEFAULT '{}'::jsonb,
+			created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+			custom_definition JSONB,
+			metric_key VARCHAR(120),
+			query_ast JSONB,
+			unit VARCHAR(64)
+		);`)
+	require.NoError(t, err)
+	require.NoError(t, db.InitSchema(ctx))
+	var columns []string
+	require.NoError(t, pool.QueryRow(ctx, `SELECT array_agg(column_name::text ORDER BY column_name)
+	FROM information_schema.columns WHERE table_schema = current_schema()
+	AND table_name = 'entity_profile_type_metrics'`).Scan(&columns))
+	require.Equal(t, []string{"bound_params", "compiled_sql", "created_at", "entity_profile_type_id", "id", "metric_key", "name", "query_ast", "unit"}, columns)
+}
+
 func TestEntityProfileTypeConstraintsPostgres(t *testing.T) {
 	pool, db := isolatedSchemaPool(t)
 	ctx := t.Context()

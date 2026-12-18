@@ -106,7 +106,7 @@ type ActivityEventRepository interface {
 type ActivityArchiveRepository interface {
 	ArchiveValidationResults(ctx context.Context, threadID string, stepID string, stepName string, idempotencyKey string, notifications []ValidationNotification, finalStatus string, hasCriticalViolation bool) error
 	ArchiveThreadMetadata(ctx context.Context, thread *Thread, status ThreadStatus) error
-	ArchiveStepState(ctx context.Context, stepState *StepStateSnapshot) error
+	SignalStepCommitted(ctx context.Context, threadID, stepName, idempotencyKey, actor string)
 	GetActivityLog(ctx context.Context, threadID string) ([]map[string]interface{}, error)
 }
 

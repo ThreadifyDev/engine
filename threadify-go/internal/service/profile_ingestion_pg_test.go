@@ -42,7 +42,7 @@ func TestProfileIngestionAtomicPostgres(t *testing.T) {
 			END IF;
 			RETURN NEW;
 		END $$;
-		CREATE TRIGGER fail_write BEFORE INSERT ON thread_live_step_states FOR EACH ROW EXECUTE FUNCTION simulate_failure()`)
+		CREATE TRIGGER fail_write BEFORE INSERT ON thread_step_states FOR EACH ROW EXECUTE FUNCTION simulate_failure()`)
 	plan := enginemocks.NewMockPlanService(gomock.NewController(t))
 	plan.EXPECT().CheckCompany(gomock.Any(), "co-1").Return(nil).AnyTimes()
 	logger := zap.NewNop()
@@ -60,15 +60,14 @@ func TestProfileIngestionAtomicPostgres(t *testing.T) {
 	}
 	check := func(n int) {
 		t.Helper()
-		var hashes, steps, retries, archived, refs int
+		var hashes, steps, retries, refs int
 		require.NoError(t, pool.QueryRow(ctx, `SELECT hash_event_count,
-			(SELECT count(*) FROM thread_live_step_states WHERE NOT validation_pending),
-			(SELECT COALESCE(sum(retry_count),0) FROM thread_live_step_states),
-			(SELECT count(*) FROM thread_step_states),
+			(SELECT count(*) FROM thread_step_states WHERE NOT validation_pending),
+			(SELECT COALESCE(sum(retry_count),0) FROM thread_step_states),
 			(SELECT count(*) FROM thread_refs WHERE thread_id='t1' AND ref_key='customer_id' AND ref_value='cust')
-			FROM threads WHERE id='t1'`).Scan(&hashes, &steps, &retries, &archived, &refs))
+			FROM threads WHERE id='t1'`).Scan(&hashes, &steps, &retries, &refs))
 		require.Equal(t, min(n, 1), refs)
-		require.Equal(t, []int{n, n, 0, 0}, []int{hashes, steps, retries, archived})
+		require.Equal(t, []int{n, n, 0}, []int{hashes, steps, retries})
 	}
 	s := newEngine()
 	first := send(s, "hard")
@@ -77,7 +76,7 @@ func TestProfileIngestionAtomicPostgres(t *testing.T) {
 	check(0)
 	require.Equal(t, StepStatusSuccess, send(s, "transient").Status)
 	check(1)
-	exec("DROP TRIGGER fail_write ON thread_live_step_states")
+	exec("DROP TRIGGER fail_write ON thread_step_states")
 	retry := send(s, "hard")
 	require.Equal(t, StepStatusSuccess, retry.Status, "%#v", retry)
 	require.True(t, send(s, "hard").IsDuplicate)

@@ -95,7 +95,6 @@ func TestPostgresMultiEngineParity(t *testing.T) {
 			"jwt.issuer":                       "threadify-parity",
 			"rate_limit.ip_rate_limit_enabled": false,
 			"logging.level":                    "warn",
-			"archiver.streams.step_state_flush_interval_ms": 100,
 		} {
 			v.Set(k, val)
 		}
@@ -675,7 +674,7 @@ module.exports = rulebook("parity_flow", [
 		for _, tbl := range []string{
 			"threads",
 			"thread_live_steps",
-			"thread_live_step_states",
+			"thread_step_states",
 			"thread_step_grants",
 			"thread_step_validations",
 			"thread_role_assignments",

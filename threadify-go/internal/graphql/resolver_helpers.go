@@ -335,33 +335,6 @@ func (r *threadResolver) populateStepDetails(ctx context.Context, threadID strin
 	return items
 }
 
-func archivedStepCaughtUp(archived, live *domain.StepStateInfo) bool {
-	return archived.Status == live.Status &&
-		archived.LatestStepID == live.LatestStepID &&
-		!archived.LastUpdatedAt.Before(live.LastUpdatedAt)
-}
-
-func (r *threadResolver) preferArchivedStepIfCaughtUp(
-	ctx context.Context,
-	threadID, ownerID, companyID string,
-	permCheck *domain.PermissionCheckResult,
-	stepName, idempotencyKey, status *string,
-	liveSteps []*domain.StepStateInfo,
-) []*domain.StepStateInfo {
-	if stepName == nil || idempotencyKey == nil || len(liveSteps) != 1 {
-		return liveSteps
-	}
-	var actorFilter *string
-	if !permCheck.HasFullRead && permCheck.HasOwnRead {
-		actorFilter = &ownerID
-	}
-	archived, err := r.stepStatePostgres.GetStepsWithPermissionCheck(ctx, threadID, companyID, stepName, idempotencyKey, status, actorFilter)
-	if err == nil && len(archived) == 1 && archivedStepCaughtUp(archived[0], liveSteps[0]) {
-		return archived
-	}
-	return liveSteps
-}
-
 func (r *threadResolver) tryLoadLiveSteps(
 	ctx context.Context,
 	threadID, ownerID, companyID string,
@@ -384,7 +357,6 @@ func (r *threadResolver) tryLoadLiveSteps(
 	if err != nil {
 		return nil, false
 	}
-	steps = r.preferArchivedStepIfCaughtUp(ctx, threadID, ownerID, companyID, permCheck, stepName, idempotencyKey, status, steps)
 	return r.populateStepDetails(ctx, threadID, steps), true
 }
 

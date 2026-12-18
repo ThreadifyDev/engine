@@ -2,7 +2,10 @@ package archiver
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"sort"
+	"strconv"
 )
 
 type successfulContextKey struct{ thread, step string }
@@ -64,4 +67,16 @@ func sortedSuccessfulContextKeys(newest map[successfulContextKey]successfulConte
 		return keys[i].step < keys[j].step
 	})
 	return keys
+}
+
+func parseValidatedSuccessOrder(orderStr, status, contextJSON string) (int64, error) {
+	order, err := strconv.ParseInt(orderStr, 10, 64)
+	if err != nil || order <= 0 || status != "success" {
+		return 0, fmt.Errorf("invalid successful context order/status")
+	}
+	var parsedCtx map[string]string
+	if err := json.Unmarshal([]byte(contextJSON), &parsedCtx); err != nil {
+		return 0, fmt.Errorf("invalid successful context: %w", err)
+	}
+	return order, nil
 }

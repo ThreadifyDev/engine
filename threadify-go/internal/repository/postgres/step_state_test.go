@@ -14,18 +14,14 @@ func TestRecordedPreviousStepKey(t *testing.T) {
 		CREATE TABLE threads(id text, company_id text);
 		CREATE TABLE thread_step_states(id text, thread_id text, step_name text, idempotency_key text,
 			status text, retry_count int, first_seen_at timestamp, last_updated_at timestamp,
-			started_at timestamp, finished_at timestamp, previous_step text, actor text,
+			started_at timestamp, finished_at timestamp, previous_step text, previous_step_key text,
+			validation_pending boolean DEFAULT false, actor text,
 			actor_service text, latest_context jsonb, required_steps jsonb);
-		CREATE TABLE thread_live_step_states(thread_id text, step_name text, idempotency_key text,
-			latest_step_id text, previous_step text);
 		INSERT INTO threads VALUES ('thread','co-a');
 		INSERT INTO thread_step_states VALUES
-			('call','thread','risk','k','success',0,now(),now(),NULL,NULL,'stock','user-a',NULL,NULL,'[{"stepName":"stock","idempotencyKey":"item:2","status":"success"}]'),
-			('old','stale','risk','k','success',0,now(),now(),NULL,NULL,'stock','user-a',NULL,NULL,NULL);
-		INSERT INTO thread_live_step_states VALUES
-			('thread','risk','k','call','stock:item:2'),
-			('stale','risk','k','retry','stock:retry'),
-			('other','risk','k','call','stock:other');`)
+			('call','thread','risk','k','success',0,now(),now(),NULL,NULL,'stock','stock:item:2',false,'user-a',NULL,NULL,'[{"stepName":"stock","idempotencyKey":"item:2","status":"success"}]'),
+			('pending','thread','in_flight','k','success',0,now(),now(),NULL,NULL,'stock','stock:item:2',true,'user-a',NULL,NULL,NULL),
+			('old','stale','risk','k','success',0,now(),now(),NULL,NULL,'stock','',false,'user-a',NULL,NULL,NULL);`)
 	require.NoError(t, err)
 	repo := NewStepStateRepository(pool)
 	steps, err := repo.GetStepsWithPermissionCheck(ctx, "thread", "co-a", nil, nil, nil, nil)

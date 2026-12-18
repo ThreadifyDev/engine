@@ -13,23 +13,14 @@ const (
 	DecisionTimeAllTime DecisionTimeMode = "all_time" // retained history up to @end_time (asOf)
 )
 
-// DecisionSourceMode selects which step-state table backs a decision query.
-type DecisionSourceMode string
-
-const (
-	DecisionSourceLive     DecisionSourceMode = "live"     // thread_live_step_states
-	DecisionSourceArchived DecisionSourceMode = "archived" // thread_step_states (archival parity)
-)
-
 // DecisionCompileOptions configures live decision query validation and compilation.
 type DecisionCompileOptions struct {
 	TimeMode    DecisionTimeMode
-	SourceMode  DecisionSourceMode
 	PrivateKeys []string
 }
 
 var liveStepCols = map[string]string{
-	"id":            "s.latest_step_id",
+	"id":            "s.id",
 	"threadId":      "s.thread_id",
 	"stepName":      "s.step_name",
 	"status":        "s.status",
@@ -79,24 +70,14 @@ func (opts *DecisionCompileOptions) normalize() error {
 	if opts.TimeMode != DecisionTimeRolling && opts.TimeMode != DecisionTimeAllTime {
 		return fmt.Errorf("unsupported decision time mode %q", opts.TimeMode)
 	}
-	if opts.SourceMode == "" {
-		opts.SourceMode = DecisionSourceLive
-	}
-	if opts.SourceMode != DecisionSourceLive && opts.SourceMode != DecisionSourceArchived {
-		return fmt.Errorf("unsupported decision source mode %q", opts.SourceMode)
-	}
 	return nil
 }
 
 func newDecisionCompiler(ast *QueryAST, opts DecisionCompileOptions) (*astCompiler, string) {
-	stepTable := "thread_live_step_states"
+	stepTable := "thread_step_states"
 	allowed := make(map[string]string, len(liveStepCols)+len(threadCols))
 	for k, v := range liveStepCols {
 		allowed[k] = v
-	}
-	if opts.SourceMode == DecisionSourceArchived {
-		stepTable = "thread_step_states"
-		allowed["id"] = "s.id"
 	}
 	for k, v := range threadCols {
 		allowed["thread."+k] = v
@@ -133,9 +114,7 @@ func (c *astCompiler) decisionFilters(opts DecisionCompileOptions) ([]string, er
 		fmt.Sprintf("EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = %s AND _tt.team_id = ANY(@team_ids))", c.threadIDRef),
 		timeClause,
 	}
-	if opts.SourceMode == DecisionSourceLive {
-		whereParts = append(whereParts, "NOT s.validation_pending")
-	}
+	whereParts = append(whereParts, "NOT s.validation_pending")
 	if c.ast.StepName != "" {
 		whereParts = append(whereParts, fmt.Sprintf("s.step_name = %s", c.bindParam(c.ast.StepName)))
 	}

@@ -197,7 +197,7 @@ module.exports = rulebook("refund_guard", [buildRule("Guard refunds", {
 		_, err = pool.Exec(ctx, `INSERT INTO thread_refs (thread_id, ref_key, ref_value) VALUES ($1,'customer_id',$2)`, id, refVal)
 		require.NoError(t, err)
 		if withStep {
-			_, err = pool.Exec(ctx, `INSERT INTO thread_live_step_states (thread_id, step_name, idempotency_key, latest_step_id, status, first_seen_at, last_updated_at) VALUES ($1,'issue_refund','k1',$2,'success',$3,$3)`, id, "s-"+id, stepAt)
+			_, err = pool.Exec(ctx, `INSERT INTO thread_step_states (id, thread_id, step_name, idempotency_key, status, first_seen_at, last_updated_at) VALUES ($2,$1,'issue_refund','k1','success',$3,$3)`, id, "s-"+id, stepAt)
 			require.NoError(t, err)
 		}
 	}
@@ -208,9 +208,9 @@ module.exports = rulebook("refund_guard", [buildRule("Guard refunds", {
 	seed("th-target", "team-a", "cust-1", asOf, asOf, false)
 	seed("th-zero", "team-a", "cust-zero", asOf, asOf, false)
 
-	var archived int
-	require.NoError(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM thread_step_states`).Scan(&archived))
-	require.Zero(t, archived, "archival paused: thread_step_states must be empty")
+	var stepCount int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM thread_step_states WHERE NOT validation_pending`).Scan(&stepCount))
+	require.Equal(t, 4, stepCount)
 
 	v1 := 1
 	reqMetrics := []ProfileMetricValueReq{

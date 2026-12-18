@@ -219,18 +219,18 @@ func (w *PostgresWriter) buildNewThreadBatch(events []StreamEvent) newThreadBatc
 			continue
 		}
 		b.rb.addRaw(tsOverride,
-			e.Data["threadId"],                      // 1
-			companyID,                               // 2
-			e.Data["rulebookId"],                    // 3
-			e.Data["rulebookName"],                  // 4
-			nullableRulebookVersion(e.Data),         // 5
-			nullableStr(e.Data["ownerId"]),          // 6
-			e.Data["error"],                         // 7
-			e.Data["status"],                        // 8
-			nullableStr(threadCreatedAt(e.Data)),    // 9 (created_at)
-			nullableStr(threadCreatedAt(e.Data)),    // 10 (updated_at)
-			e.Data["label"],                         // 11
-			terminalArchivedTimestamp(e.Data),       // 12
+			e.Data["threadId"],                   // 1
+			companyID,                            // 2
+			e.Data["rulebookId"],                 // 3
+			e.Data["rulebookName"],               // 4
+			nullableRulebookVersion(e.Data),      // 5
+			nullableStr(e.Data["ownerId"]),       // 6
+			e.Data["error"],                      // 7
+			e.Data["status"],                     // 8
+			nullableStr(threadCreatedAt(e.Data)), // 9 (created_at)
+			nullableStr(threadCreatedAt(e.Data)), // 10 (updated_at)
+			e.Data["label"],                      // 11
+			terminalArchivedTimestamp(e.Data),    // 12
 		)
 		b.candidateThreadIDs = append(b.candidateThreadIDs, e.Data["threadId"])
 		b.candidateCompanyIDs = append(b.candidateCompanyIDs, companyID)

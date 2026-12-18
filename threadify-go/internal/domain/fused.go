@@ -16,35 +16,35 @@ var (
 // FusedConnection stores a team's connection to their Fused Engine and active Fused App version.
 // All secret fields are stored encrypted at rest and must never be serialized to API responses.
 type FusedConnection struct {
-	ID                         string          `json:"id"`
-	CompanyID                  string          `json:"companyId"`
-	TeamID                     string          `json:"teamId"`
-	TeamName                   string          `json:"teamName,omitempty"`
-	TeamSlug                   string          `json:"teamSlug,omitempty"`
-	EngineURL                  string          `json:"engineUrl"`
-	GRPCURL                    string          `json:"grpcUrl,omitempty"`
-	AppFamilyID                string          `json:"appFamilyId,omitempty"`
-	AppName                    string          `json:"appName,omitempty"`
-	ActiveVersionID            string          `json:"activeVersionId"`
-	ActiveVersionLabel         string          `json:"activeVersionLabel,omitempty"`
-	ExecutionTokenCiphertext   string          `json:"-"`
-	ExecutionTokenPreview      string          `json:"executionTokenPreview,omitempty"`
-	OAuthClientID              string          `json:"oauthClientId,omitempty"`
-	OAuthClientSecretCipher    string          `json:"-"`
-	OAuthAccessTokenCipher     string          `json:"-"`
-	OAuthRefreshTokenCipher    string          `json:"-"`
-	OAuthTokenExpiresAt        *time.Time      `json:"oauthTokenExpiresAt,omitempty"`
-	WebhookSecretCiphertext    string          `json:"-"`
-	WebhooksEnabled            bool            `json:"webhooksEnabled"`
-	CachedOpenAPIJSON          json.RawMessage `json:"-"`
-	CachedWebhooksJSON         json.RawMessage `json:"-"`
-	LastHealthStatus           string          `json:"lastHealthStatus,omitempty"`
-	LastHealthError            string          `json:"lastHealthError,omitempty"`
-	LastHealthCheckedAt        *time.Time      `json:"lastHealthCheckedAt,omitempty"`
-	CreatedBy                  string          `json:"createdBy"`
-	UpdatedBy                  string          `json:"updatedBy"`
-	CreatedAt                  time.Time       `json:"createdAt"`
-	UpdatedAt                  time.Time       `json:"updatedAt"`
+	ID                       string          `json:"id"`
+	CompanyID                string          `json:"companyId"`
+	TeamID                   string          `json:"teamId"`
+	TeamName                 string          `json:"teamName,omitempty"`
+	TeamSlug                 string          `json:"teamSlug,omitempty"`
+	EngineURL                string          `json:"engineUrl"`
+	GRPCURL                  string          `json:"grpcUrl,omitempty"`
+	AppFamilyID              string          `json:"appFamilyId,omitempty"`
+	AppName                  string          `json:"appName,omitempty"`
+	ActiveVersionID          string          `json:"activeVersionId"`
+	ActiveVersionLabel       string          `json:"activeVersionLabel,omitempty"`
+	ExecutionTokenCiphertext string          `json:"-"`
+	ExecutionTokenPreview    string          `json:"executionTokenPreview,omitempty"`
+	OAuthClientID            string          `json:"oauthClientId,omitempty"`
+	OAuthClientSecretCipher  string          `json:"-"`
+	OAuthAccessTokenCipher   string          `json:"-"`
+	OAuthRefreshTokenCipher  string          `json:"-"`
+	OAuthTokenExpiresAt      *time.Time      `json:"oauthTokenExpiresAt,omitempty"`
+	WebhookSecretCiphertext  string          `json:"-"`
+	WebhooksEnabled          bool            `json:"webhooksEnabled"`
+	CachedOpenAPIJSON        json.RawMessage `json:"-"`
+	CachedWebhooksJSON       json.RawMessage `json:"-"`
+	LastHealthStatus         string          `json:"lastHealthStatus,omitempty"`
+	LastHealthError          string          `json:"lastHealthError,omitempty"`
+	LastHealthCheckedAt      *time.Time      `json:"lastHealthCheckedAt,omitempty"`
+	CreatedBy                string          `json:"createdBy"`
+	UpdatedBy                string          `json:"updatedBy"`
+	CreatedAt                time.Time       `json:"createdAt"`
+	UpdatedAt                time.Time       `json:"updatedAt"`
 }
 
 // FusedOAuthSession stores transient PKCE state for browser OAuth authorization against a Fused Engine.

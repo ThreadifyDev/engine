@@ -343,7 +343,7 @@ func TestProfileDecisionsRecordReplayRetriesAndExpiryPostgres(t *testing.T) {
 		mustExec(`INSERT INTO thread_teams (thread_id, team_id, source) VALUES ($1,'team-a','starter')`, id)
 		mustExec(`INSERT INTO thread_refs (thread_id, ref_key, ref_value) VALUES ($1,'customer_id',$2)`, id, cust)
 		if withStep {
-			mustExec(`INSERT INTO thread_live_step_states (thread_id, step_name, idempotency_key, latest_step_id, status, first_seen_at, last_updated_at) VALUES ($1,'issue_refund','k1',$2,'success',$3,$3)`, id, "s-"+id, stepAt)
+			mustExec(`INSERT INTO thread_step_states (id, thread_id, step_name, idempotency_key, status, first_seen_at, last_updated_at) VALUES ($2,$1,'issue_refund','k1','success',$3,$3)`, id, "s-"+id, stepAt)
 		}
 		return &domain.Thread{ID: id, CompanyID: "co-1", RulebookName: "refund_guard", RulebookVersion: &v1, Status: domain.ThreadStatusActive, Refs: map[string]string{"customer_id": cust}}
 	}
@@ -420,7 +420,7 @@ func TestProfileDecisionsRecordReplayRetriesAndExpiryPostgres(t *testing.T) {
 		byWin[k] = x.Value
 	}
 	require.Equal(t, []int64{0, 1}, []int64{byWin["45d"], byWin[rulebook.ProfileAllTimeKey]})
-	mustExec(`DELETE FROM thread_live_step_states WHERE thread_id = 'th-exp-seed'`)
+	mustExec(`DELETE FROM thread_step_states WHERE thread_id = 'th-exp-seed'`)
 	bundle, err := codeSvc.ForThread(ctx, thExp)
 	require.NoError(t, err)
 	repRes, err := ReplayBeforeDecision(ctx, bundle, thExp, nil, decsExp[0], ReplayBeforeOptions{})

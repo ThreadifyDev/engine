@@ -102,7 +102,7 @@ LIMIT 5`,
         COUNT(DISTINCT tss.step_name) as total_steps
     FROM thread_refs tr
     JOIN threads t ON t.id = tr.thread_id
-    JOIN thread_step_states tss ON t.id = tss.thread_id
+    JOIN thread_step_states tss ON t.id = tss.thread_id AND NOT tss.validation_pending
     WHERE tr.ref_value = @ref_value
       AND tr.ref_key = ANY(@ref_keys)
       AND t.created_at >= @start_time

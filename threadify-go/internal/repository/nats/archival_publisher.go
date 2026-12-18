@@ -42,8 +42,22 @@ func (p *ArchivalPublisher) PublishThreadNotifications(ctx context.Context, even
 	return p.publish(ctx, "notifications.thread", event)
 }
 
-func (p *ArchivalPublisher) PublishStepState(ctx context.Context, event map[string]interface{}) error {
-	return p.publish(ctx, "state.step", event)
+// SignalStepCommitted tells browser viewers of one thread that a step was
+// committed. Steps are written synchronously to thread_step_states, so this is
+// a best-effort core NATS signal and is never persisted.
+func (p *ArchivalPublisher) SignalStepCommitted(threadID, stepName, idempotencyKey, actor string) {
+	if threadID == "" {
+		return
+	}
+	update, _ := json.Marshal(map[string]string{
+		"type":           "state.step",
+		"stepName":       stepName,
+		"idempotencyKey": idempotencyKey,
+		"actor":          actor,
+	})
+	if err := p.client.Conn().Publish(ThreadUpdateSubject(threadID), update); err != nil {
+		p.logger.Warn("failed to signal step commit", zap.String("thread_id", threadID), zap.Error(err))
+	}
 }
 
 func (p *ArchivalPublisher) publish(ctx context.Context, subject string, event map[string]interface{}) error {
@@ -73,7 +87,7 @@ func (p *ArchivalPublisher) publishData(ctx context.Context, subject string, dat
 
 func isLiveThreadUpdateSubject(subject string) bool {
 	switch subject {
-	case "state.step", "metadata.thread", "validations.thread", "notifications.thread":
+	case "metadata.thread", "validations.thread", "notifications.thread":
 		return true
 	default:
 		return false
@@ -96,11 +110,6 @@ func (p *ArchivalPublisher) publishLiveThreadUpdate(subject string, data interfa
 		return
 	}
 	updateData := map[string]string{"type": subject}
-	if subject == "state.step" {
-		updateData["stepName"], _ = event["stepName"].(string)
-		updateData["idempotencyKey"], _ = event["idempotencyKey"].(string)
-		updateData["actor"], _ = event["actor"].(string)
-	}
 	update, _ := json.Marshal(updateData)
 	if err := p.client.Conn().Publish(ThreadUpdateSubject(threadID), update); err != nil {
 		p.logger.Warn("failed to signal live thread update", zap.String("thread_id", threadID), zap.Error(err))

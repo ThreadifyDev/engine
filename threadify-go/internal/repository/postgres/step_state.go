@@ -29,8 +29,8 @@ func NewStepStateRepository(pool *pgxpool.Pool) *StepStateRepository {
 // Step state should always come from thread_step_states table, not thread_activities
 // For activity/event history, use GetStepHistoryWithPermissionCheck()
 
-// The archive keeps the predecessor name. Only use the live composite key
-// for the same attempt, and never disclose another actor's key on own-only reads.
+// The table keeps both the predecessor name and composite key; never disclose
+// another actor's composite key or required_steps on own-only reads.
 func stepStateSelect(actorFilter *string) string {
 	columns := `SELECT s.id, s.thread_id, s.step_name, s.idempotency_key, s.status,
 		s.retry_count, s.first_seen_at, s.last_updated_at, s.started_at, s.finished_at,
@@ -38,11 +38,8 @@ func stepStateSelect(actorFilter *string) string {
 	if actorFilter != nil {
 		return columns + `NULL::text, NULL::jsonb FROM thread_step_states s`
 	}
-	return columns + `NULLIF(l.previous_step, ''), s.required_steps
-		FROM thread_step_states s
-		LEFT JOIN thread_live_step_states l
-		  ON l.thread_id = s.thread_id AND l.step_name = s.step_name
-		  AND l.idempotency_key = s.idempotency_key AND l.latest_step_id = s.id`
+	return columns + `NULLIF(s.previous_step_key, ''), s.required_steps
+		FROM thread_step_states s`
 }
 
 // GetStepsBatch retrieves steps for multiple threads from thread_step_states table in a single query
@@ -54,6 +51,7 @@ func (r *StepStateRepository) GetStepsBatch(ctx context.Context, threadIDs []str
 
 	query := stepStateSelect(nil) + `
 		WHERE s.thread_id = ANY($1)
+		  AND NOT s.validation_pending
 		ORDER BY s.thread_id, s.first_seen_at ASC
 	`
 
@@ -164,6 +162,7 @@ func buildStepsWithPermissionQuery(
 		INNER JOIN threads t ON s.thread_id = t.id
 		WHERE s.thread_id = $1
 		  AND t.company_id = $2
+		  AND NOT s.validation_pending
 	`
 
 	args := []interface{}{threadID, companyID}

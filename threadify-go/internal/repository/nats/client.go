@@ -215,7 +215,6 @@ func (c *Client) archivalStreamConfigs() ([]jetstream.StreamConfig, error) {
 		{StreamThreadAccess, []string{SubjectThreadAccess}},
 		{StreamThreadValidations, []string{SubjectThreadValidations}},
 		{StreamThreadNotifications, []string{SubjectThreadNotifications}},
-		{StreamStepState, []string{SubjectStepState}},
 	}
 	configs := make([]jetstream.StreamConfig, 0, len(streams))
 	for _, stream := range streams {
@@ -253,6 +252,19 @@ func (c *Client) initializeArchivalStreams(ctx context.Context) error {
 		if err := c.ensureStream(ctx, cfg); err != nil {
 			return err
 		}
+	}
+	return c.removeLegacyStepStateStream(ctx)
+}
+
+// legacyStepStateStream carried step-state archival events. Steps are now
+// written synchronously to thread_step_states, and every event in this stream
+// was already committed there, so a leftover stream is safe to discard. Leaving
+// it would let a stale replay overwrite newer rows.
+const legacyStepStateStream = "step_state"
+
+func (c *Client) removeLegacyStepStateStream(ctx context.Context) error {
+	if err := c.js.DeleteStream(ctx, legacyStepStateStream); err != nil && !errors.Is(err, jetstream.ErrStreamNotFound) {
+		return fmt.Errorf("remove legacy %q stream: %w", legacyStepStateStream, err)
 	}
 	return nil
 }

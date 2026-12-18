@@ -210,12 +210,10 @@ type RetryConfig struct {
 
 // StreamsConfig holds streams configuration
 type StreamsConfig struct {
-	ConsumerGroup            string        `yaml:"consumer_group" mapstructure:"consumer_group"`
-	BlockTimeoutMs           int           `yaml:"block_timeout_ms" mapstructure:"block_timeout_ms"`
-	BatchSize                int           `yaml:"batch_size" mapstructure:"batch_size"`
-	StepStateFlushIntervalMs int           `yaml:"step_state_flush_interval_ms" mapstructure:"step_state_flush_interval_ms"`
-	BlockTimeout             time.Duration // Computed
-	StepStateFlushInterval   time.Duration // Computed
+	ConsumerGroup  string        `yaml:"consumer_group" mapstructure:"consumer_group"`
+	BlockTimeoutMs int           `yaml:"block_timeout_ms" mapstructure:"block_timeout_ms"`
+	BatchSize      int           `yaml:"batch_size" mapstructure:"batch_size"`
+	BlockTimeout   time.Duration // Computed
 }
 
 // SecurityConfig holds security configuration

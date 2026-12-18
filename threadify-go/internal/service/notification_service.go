@@ -415,13 +415,8 @@ func (s *NotificationService) handleNoRulebookStep(
 		s.submitNotificationJob(executionNotif)
 	}
 
-	// The live step was committed with the ledger before this job was queued.
-	if err := s.activityRepo.ArchiveStepState(ctx, buildStepStateSnapshot(
-		stepID, threadID, stepName, idempKey, req.Status, ownerID, req, 0, "", "", eventTimestamp,
-	)); err != nil {
-		s.logger.Error("failed to archive step state (no rulebook)", zap.Error(err))
-	}
-
+	// Step state was already committed synchronously into thread_step_states on ingestion.
+	s.activityRepo.SignalStepCommitted(ctx, threadID, stepName, idempKey, ownerID)
 	s.logger.Debug("completed validation (no rulebook)", zap.String("thread_id", threadID))
 }
 
@@ -590,12 +585,7 @@ func (s *NotificationService) validateAndPersistStepState(
 	eventTimestamp time.Time,
 ) (domain.ValidateStepParams, *domain.StepStateResult, bool) {
 	params := buildValidateStepParams(threadID, stepID, stepName, idempotencyKey, originalStatus, ownerID, isTerminal, existingViolations, graph, eventTimestamp)
-	rawContext, err := json.Marshal(req.Context)
-	if err != nil {
-		s.logger.Error("failed to encode reference context", zap.Error(err))
-		return params, nil, false
-	}
-	params.RawContext = string(rawContext)
+	populateValidateStepMetadata(&params, req)
 	params.InvocationID = req.InvocationID
 
 	txStart := perf.Now()
@@ -799,41 +789,20 @@ func (s *NotificationService) completeTerminalStepThread(
 func (s *NotificationService) archiveStepValidationOutputs(
 	ctx context.Context,
 	threadID, stepID, stepName, ownerID, idempotencyKey string,
-	req *domain.RecordEventCmd,
-	params domain.ValidateStepParams,
-	result *domain.StepStateResult,
+	_ *domain.RecordEventCmd,
+	_ domain.ValidateStepParams,
+	_ *domain.StepStateResult,
 	notifications []domain.ValidationNotification,
 	status string,
 	hasCriticalViolation bool,
-	eventTimestamp time.Time,
+	_ time.Time,
 ) {
 	if err := s.activityRepo.ArchiveValidationResults(ctx, threadID, stepID, stepName, idempotencyKey, notifications, status, hasCriticalViolation); err != nil {
 		s.logger.Error("failed to archive validation results", zap.Error(err))
 	} else {
 		s.logger.Debug("validation results archived", zap.String("step", stepName))
 	}
-
-	now := eventTimestamp.Format(time.RFC3339Nano)
-	firstSeenAt := result.FirstSeenAt
-	if firstSeenAt == "" {
-		firstSeenAt = now
-	}
-
-	previousStepName := extractStepName(result.PreviousStep)
-	convertedCtx := convertContext(req.Context)
-	contextJSON := marshalContext(convertedCtx)
-
-	snapshot := buildStepStateSnapshot(stepID, threadID, stepName, idempotencyKey, result.Status, ownerID, req, result.RetryCount, firstSeenAt, previousStepName, eventTimestamp)
-	if result.Status == StepStatusSuccess && !result.HasCriticalViolation {
-		snapshot.SuccessOrder = result.SuccessOrder
-		snapshot.SuccessContext = params.RawContext
-	}
-	if err := s.activityRepo.ArchiveStepState(ctx, snapshot); err != nil {
-		s.logger.Error("failed to archive step state", zap.Error(err))
-	} else {
-		s.logger.Debug("step state archived", zap.String("step", stepName))
-	}
-	_ = contextJSON // used inside buildStepStateSnapshot via req
+	s.activityRepo.SignalStepCommitted(ctx, threadID, stepName, idempotencyKey, ownerID)
 }
 
 // getRequiredPermissionsForNotification returns the permission strings needed to receive
@@ -1246,51 +1215,34 @@ func buildValidateStepParams(
 	}
 }
 
-// buildStepStateSnapshot constructs a StepStateSnapshot for archival.
-func buildStepStateSnapshot(
-	stepID, threadID, stepName, idempotencyKey, status, ownerID string,
-	req *domain.RecordEventCmd,
-	retryCount int,
-	firstSeenAt, previousStep string,
-	eventTimestamp time.Time,
-) *domain.StepStateSnapshot {
-	if eventTimestamp.IsZero() {
-		eventTimestamp = recordEventTimestamp(req)
+// populateValidateStepMetadata copies service, timing, typed context, and
+// required-steps metadata from the incoming command onto ValidateStepParams so
+// thread_step_states is complete on the synchronous commit path.
+func populateValidateStepMetadata(params *domain.ValidateStepParams, req *domain.RecordEventCmd) {
+	if req == nil {
+		return
 	}
-	now := eventTimestamp.UTC().Format(time.RFC3339Nano)
-	if firstSeenAt == "" {
-		firstSeenAt = now
+	params.ActorService = req.ServiceName
+	if raw, err := json.Marshal(req.Context); err == nil {
+		params.RawContext = string(raw)
 	}
-	parsedFirstSeen, _ := time.Parse(time.RFC3339Nano, firstSeenAt)
-	parsedLastUpdated := eventTimestamp.UTC()
-	var startedAt, finishedAt *time.Time
+	params.LatestContext = marshalContext(convertContext(req.Context))
 	if req.StartedAt != "" {
-		if t, err := time.Parse(time.RFC3339, req.StartedAt); err == nil {
-			startedAt = &t
+		if t, err := time.Parse(time.RFC3339Nano, req.StartedAt); err == nil {
+			u := t.UTC()
+			params.StartedAt = &u
 		}
 	}
 	if req.FinishedAt != "" {
-		if t, err := time.Parse(time.RFC3339, req.FinishedAt); err == nil {
-			finishedAt = &t
+		if t, err := time.Parse(time.RFC3339Nano, req.FinishedAt); err == nil {
+			u := t.UTC()
+			params.FinishedAt = &u
 		}
 	}
-
-	return &domain.StepStateSnapshot{
-		ID:             stepID,
-		ThreadID:       threadID,
-		StepName:       stepName,
-		IdempotencyKey: idempotencyKey,
-		Status:         status,
-		RetryCount:     retryCount,
-		FirstSeenAt:    parsedFirstSeen,
-		LastUpdatedAt:  parsedLastUpdated,
-		StartedAt:      startedAt,
-		FinishedAt:     finishedAt,
-		PreviousStep:   previousStep,
-		RequiredSteps:  req.RequiredSteps,
-		Actor:          ownerID,
-		ActorService:   req.ServiceName,
-		LatestContext:  marshalContext(convertContext(req.Context)),
+	if len(req.RequiredSteps) > 0 {
+		if raw, err := json.Marshal(req.RequiredSteps); err == nil {
+			params.RequiredStepsJSON = raw
+		}
 	}
 }
 
@@ -1304,14 +1256,6 @@ func recordEventTimestamp(req *domain.RecordEventCmd) time.Time {
 		}
 	}
 	return time.Now()
-}
-
-// extractStepName extracts the step name from a "stepName:idempotencyKey" composite key.
-func extractStepName(previousStep string) string {
-	if idx := strings.Index(previousStep, ":"); idx > 0 {
-		return previousStep[:idx]
-	}
-	return ""
 }
 
 // convertContext converts a map[string]string (SDK wire format) to map[string]any by

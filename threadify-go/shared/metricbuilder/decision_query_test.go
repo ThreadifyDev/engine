@@ -28,21 +28,21 @@ func TestCompileDecisionQueryAST_DistinctRefundThreadsRollingAndAllTime(t *testi
 
 	t.Run("live rolling omits threads join and filters by last_updated_at", func(t *testing.T) {
 		compiled, err := CompileDecisionQueryAST(ast, DecisionCompileOptions{
-			TimeMode:   DecisionTimeRolling,
-			SourceMode: DecisionSourceLive,
+			TimeMode: DecisionTimeRolling,
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		assertContains(t, compiled.SQL,
-			"SELECT COUNT(DISTINCT s.thread_id) AS count FROM thread_live_step_states s WHERE",
+			"SELECT COUNT(DISTINCT s.thread_id) AS count FROM thread_step_states s WHERE",
 			"tr.thread_id = s.thread_id AND tr.ref_value = @ref_value AND tr.ref_key = ANY(@ref_keys)",
 			"_tt.thread_id = s.thread_id AND _tt.team_id = ANY(@team_ids)",
 			"s.last_updated_at >= @start_time AND s.last_updated_at <= @end_time",
+			"NOT s.validation_pending",
 			"s.step_name = @p1",
 			"(s.status = @p2)",
 		)
-		assertNotContains(t, compiled.SQL, "JOIN threads", "thread_step_states", "t.created_at")
+		assertNotContains(t, compiled.SQL, "JOIN threads", "thread_live_step_states", "t.created_at")
 		if compiled.Params["p1"] != "issue_refund" || compiled.Params["p2"] != "success" {
 			t.Fatalf("unexpected params: %#v", compiled.Params)
 		}
@@ -50,28 +50,13 @@ func TestCompileDecisionQueryAST_DistinctRefundThreadsRollingAndAllTime(t *testi
 
 	t.Run("live allTime uses upper bound only", func(t *testing.T) {
 		compiled, err := CompileDecisionQueryAST(ast, DecisionCompileOptions{
-			TimeMode:   DecisionTimeAllTime,
-			SourceMode: DecisionSourceLive,
+			TimeMode: DecisionTimeAllTime,
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		assertContains(t, compiled.SQL, "s.last_updated_at <= @end_time")
 		assertNotContains(t, compiled.SQL, "@start_time", "t.created_at")
-	})
-
-	t.Run("archived parity mode reads thread_step_states with last_updated_at", func(t *testing.T) {
-		compiled, err := CompileDecisionQueryAST(ast, DecisionCompileOptions{
-			TimeMode:   DecisionTimeRolling,
-			SourceMode: DecisionSourceArchived,
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		assertContains(t, compiled.SQL,
-			"FROM thread_step_states s WHERE",
-			"s.last_updated_at >= @start_time AND s.last_updated_at <= @end_time",
-		)
 	})
 }
 
@@ -93,14 +78,13 @@ func TestCompileDecisionQueryAST_JoinsThreadsOnlyWhenNeeded(t *testing.T) {
 	}
 
 	compiled, err := CompileDecisionQueryAST(ast, DecisionCompileOptions{
-		TimeMode:   DecisionTimeRolling,
-		SourceMode: DecisionSourceLive,
+		TimeMode: DecisionTimeRolling,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	assertContains(t, compiled.SQL,
-		"FROM thread_live_step_states s JOIN threads t ON s.thread_id = t.id",
+		"FROM thread_step_states s JOIN threads t ON s.thread_id = t.id",
 		"t.rulebook_name = @p3",
 	)
 }
@@ -195,8 +179,8 @@ func TestCompileDecisionQueryAST_RejectsUnsupportedShapes(t *testing.T) {
 	}
 }
 
-func TestValidateSQLTeamScope_IncludesLiveStepStates(t *testing.T) {
-	err := ValidateSQLTeamScope("SELECT COUNT(*) FROM thread_live_step_states s WHERE s.status = 'success'")
+func TestValidateSQLTeamScope_IncludesStepStates(t *testing.T) {
+	err := ValidateSQLTeamScope("SELECT COUNT(*) FROM thread_step_states s WHERE s.status = 'success'")
 	if err != ErrMissingTeamScope {
 		t.Fatalf("expected ErrMissingTeamScope, got %v", err)
 	}
@@ -208,10 +192,6 @@ func TestDecisionHasStepExcludesPendingValidations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertContains(t, live.SQL, "NOT s.validation_pending", "NOT _st.validation_pending", "thread_live_step_states _st")
-	archived, err := CompileDecisionQueryAST(ast, DecisionCompileOptions{SourceMode: DecisionSourceArchived})
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertNotContains(t, archived.SQL, "validation_pending", "thread_live_step_states")
+	assertContains(t, live.SQL, "NOT s.validation_pending", "NOT _st.validation_pending", "thread_step_states _st")
+	assertNotContains(t, live.SQL, "thread_live_step_states")
 }

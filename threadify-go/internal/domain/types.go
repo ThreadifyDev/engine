@@ -48,26 +48,6 @@ type AccessReadOptions struct {
 	WriteBack bool
 }
 
-type StepStateSnapshot struct {
-	RequiredSteps  []rulebook.RequiredStep
-	SuccessOrder   int64
-	SuccessContext string
-	ID             string
-	ThreadID       string
-	StepName       string
-	IdempotencyKey string
-	Status         string
-	RetryCount     int
-	FirstSeenAt    time.Time
-	LastUpdatedAt  time.Time
-	StartedAt      *time.Time
-	FinishedAt     *time.Time
-	PreviousStep   string
-	Actor          string
-	ActorService   string
-	LatestContext  string
-}
-
 type StepWithTimestamp struct {
 	StepName    string
 	CompletedAt time.Time
@@ -124,7 +104,12 @@ type ValidateStepParams struct {
 	RequiredSteps          []string            // Partial-order prerequisites for this step
 	TerminalSteps          []string
 	AllowMultipleTerminals bool
-	Actor                  string // User who recorded this step (for .own permission filtering)
+	Actor                  string     // User who recorded this step (for .own permission filtering)
+	ActorService           string     // Service name that reported this step
+	LatestContext          string     // Typed JSON context for thread_step_states.latest_context
+	StartedAt              *time.Time // Optional step execution start time
+	FinishedAt             *time.Time // Optional step execution finish time
+	RequiredStepsJSON      []byte     // Optional JSON-encoded rulebook.RequiredStep slice
 	// JobRunsJSON is a JSON array of queued job runs (see
 	// domain.JobRun) to insert in the same transaction as the step commit,
 	// so a rule's ctx.triggerStep(...) can't be lost after its ruling commits.

@@ -63,7 +63,7 @@ func TestHostedEnvironmentCreatesAllStreams(t *testing.T) {
 
 			account, err := client.js.AccountInfo(ctx)
 			require.NoError(t, err)
-			require.EqualValues(t, 9, account.Streams)
+			require.EqualValues(t, 8, account.Streams)
 			// Account limits are unlimited; admission probes below verify the actual server ceilings.
 			require.Equal(t, tier.store, cfg.NATS.MaxStoreBytes)
 			require.Equal(t, tier.memory, cfg.NATS.MaxMemoryBytes)
@@ -77,7 +77,7 @@ func TestHostedEnvironmentCreatesAllStreams(t *testing.T) {
 				Storage: jetstream.MemoryStorage, MaxBytes: tier.memory + 1,
 			})
 			require.ErrorContains(t, err, "insufficient memory resources available")
-			for _, name := range []string{StreamActivityLog, StreamThreadMetadata, StreamThreadAccess, StreamThreadValidations, StreamThreadNotifications, StreamStepState} {
+			for _, name := range []string{StreamActivityLog, StreamThreadMetadata, StreamThreadAccess, StreamThreadValidations, StreamThreadNotifications} {
 				stream, err := client.js.Stream(ctx, name)
 				require.NoError(t, err)
 				require.Equal(t, tier.archival, stream.CachedInfo().Config.MaxBytes, name)
@@ -126,7 +126,7 @@ func TestHostedStartupMigratesLegacyDLQReservation(t *testing.T) {
 	require.NoError(t, current.InitStreams(ctx))
 	account, err := current.js.AccountInfo(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 9, account.Streams)
+	require.EqualValues(t, 8, account.Streams)
 	// Resizing must update reservations without recreating either durable stream.
 	for name, limit := range map[string]int64{"NOTIFICATIONS": 32 << 20, StreamNotificationsDLQ: 16 << 20} {
 		stream, err := current.js.Stream(ctx, name)
@@ -182,7 +182,7 @@ func TestHostedStartupShrinksOversizedArchivalAndDLQReservations(t *testing.T) {
 	require.NoError(t, current.InitStreams(ctx))
 	account, err := current.js.AccountInfo(ctx)
 	require.NoError(t, err)
-	require.EqualValues(t, 9, account.Streams)
+	require.EqualValues(t, 8, account.Streams)
 	// Verify the restarted embedded broker still enforces the strict 125 MiB store ceiling after reconciliation.
 	_, err = current.js.CreateStream(ctx, jetstream.StreamConfig{
 		Name: "OVER_STARTER_BUDGET", Subjects: []string{"probe.starter"},

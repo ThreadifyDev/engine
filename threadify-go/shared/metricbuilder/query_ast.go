@@ -691,7 +691,7 @@ func (c *astCompiler) compileHasStepPredicate(p *QueryPredicate, _ int, _ exprCt
 		table = "thread_step_states"
 	}
 	conds := []string{"_st.thread_id = " + c.threadRef(), "_st.step_name = " + c.bindParam(p.Step)}
-	if table == "thread_live_step_states" {
+	if c.decisionMode && c.stepTable == "thread_step_states" {
 		conds = append(conds, "NOT _st.validation_pending")
 	}
 	if p.Status != "" {

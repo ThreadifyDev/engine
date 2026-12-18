@@ -10,7 +10,6 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/threadify/engine/internal/config"
-	natsrepo "github.com/threadify/engine/internal/repository/nats"
 	"go.uber.org/zap"
 )
 
@@ -46,7 +45,7 @@ type runtimeStream struct {
 }
 
 func NewRuntime(js JetStreamPublisher, db DBExecer, metrics MetricsInvalidator, cfg *config.Config, logger *zap.Logger, retainedGuard ...bool) (*Runtime, error) {
-	size, interval, stepInterval, err := validateRuntimeParams(js, db, cfg)
+	size, interval, err := validateRuntimeParams(js, db, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -60,11 +59,6 @@ func NewRuntime(js JetStreamPublisher, db DBExecer, metrics MetricsInvalidator, 
 	// A company can enable retention at any time, and tombstones outlive the
 	// policy, so production writers always enable this guard.
 	general.retentionGuard = len(retainedGuard) > 0 && retainedGuard[0]
-	steps, err := NewStepStateConsumer(js, db, size, stepInterval, "step-state-archivers", logger)
-	if err != nil {
-		return nil, err
-	}
-	steps.SetRetentionEnabled(general.retentionGuard)
 	r := &Runtime{
 		js:           js,
 		cfg:          cfg,
@@ -73,31 +67,27 @@ func NewRuntime(js JetStreamPublisher, db DBExecer, metrics MetricsInvalidator, 
 		stop:         make(chan struct{}),
 		done:         make(chan struct{}),
 		metadataDone: make(chan struct{}),
-		streams:      buildRuntimeStreams(general, steps, interval, stepInterval),
+		streams:      buildRuntimeStreams(general, interval),
 	}
 	return r, nil
 }
 
-func validateRuntimeParams(js JetStreamPublisher, db DBExecer, cfg *config.Config) (int, time.Duration, time.Duration, error) {
+func validateRuntimeParams(js JetStreamPublisher, db DBExecer, cfg *config.Config) (int, time.Duration, error) {
 	if js == nil || db == nil || cfg == nil {
-		return 0, 0, 0, errors.New("archiver requires JetStream, PostgreSQL, and configuration")
+		return 0, 0, errors.New("archiver requires JetStream, PostgreSQL, and configuration")
 	}
 	size := cfg.Archiver.Streams.BatchSize
 	interval := cfg.Archiver.Streams.BlockTimeout
-	stepInterval := cfg.Archiver.Streams.StepStateFlushInterval
 	if size <= 0 {
-		return 0, 0, 0, errors.New("archiver batch size must be positive")
+		return 0, 0, errors.New("archiver batch size must be positive")
 	}
 	if interval <= 0 {
-		return 0, 0, 0, errors.New("archiver block timeout must be positive")
+		return 0, 0, errors.New("archiver block timeout must be positive")
 	}
-	if stepInterval <= 0 {
-		stepInterval = 5 * time.Second
-	}
-	return size, interval, stepInterval, nil
+	return size, interval, nil
 }
 
-func buildRuntimeStreams(general *NATSConsumer, steps *StepStateConsumer, interval, stepInterval time.Duration) []*runtimeStream {
+func buildRuntimeStreams(general *NATSConsumer, interval time.Duration) []*runtimeStream {
 	defs := []struct {
 		name, subject string
 		process       func(context.Context, []jetstream.Msg) error
@@ -108,7 +98,7 @@ func buildRuntimeStreams(general *NATSConsumer, steps *StepStateConsumer, interv
 		{"thread_validations", "validations.thread", general.processThreadValidations},
 		{"thread_notifications", "notifications.thread", general.processThreadNotifications},
 	}
-	streams := make([]*runtimeStream, 0, len(defs)+1)
+	streams := make([]*runtimeStream, 0, len(defs))
 	for _, s := range defs {
 		streams = append(streams, &runtimeStream{
 			name:      s.name,
@@ -118,13 +108,6 @@ func buildRuntimeStreams(general *NATSConsumer, steps *StepStateConsumer, interv
 			processor: s.process,
 		})
 	}
-	streams = append(streams, &runtimeStream{
-		name:      natsrepo.StreamStepState,
-		subject:   natsrepo.SubjectStepState,
-		durable:   "step-state-archivers",
-		interval:  stepInterval,
-		processor: steps.processMessages,
-	})
 	return streams
 }
 
@@ -406,7 +389,7 @@ func (r *Runtime) handleRuntimeBatchError(s *runtimeStream, batch []jetstream.Ms
 }
 
 func (r *Runtime) nackRuntimeBatch(s *runtimeStream, batch []jetstream.Msg, closing bool, err error) {
-	delayed := errors.Is(err, ErrThreadNotFound) || s.name == natsrepo.StreamStepState
+	delayed := errors.Is(err, ErrThreadNotFound)
 	for _, msg := range batch {
 		var retryErr error
 		if delayed {

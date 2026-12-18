@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -427,45 +426,13 @@ func (r *ActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *
 	return nil
 }
 
-func (r *ActivityRepository) ArchiveStepState(ctx context.Context, stepState *domain.StepStateSnapshot) error {
+// SignalStepCommitted notifies live viewers that a step committed. The step
+// itself is already durable in thread_step_states, so nothing is archived.
+func (r *ActivityRepository) SignalStepCommitted(_ context.Context, threadID, stepName, idempotencyKey, actor string) {
 	if r.natsPublisher == nil {
-		return errNATSPublisherNotAvailable
+		return
 	}
-
-	if err := r.publishWithTimeout(ctx, func(pubCtx context.Context) error {
-		data := map[string]interface{}{
-			"stepId":         stepState.ID,
-			"threadId":       stepState.ThreadID,
-			"stepName":       stepState.StepName,
-			"idempotencyKey": stepState.IdempotencyKey,
-			"status":         stepState.Status,
-			"retryCount":     stepState.RetryCount,
-			"firstSeenAt":    stepState.FirstSeenAt,
-			"lastUpdatedAt":  stepState.LastUpdatedAt,
-			"startedAt":      stepState.StartedAt,
-			"finishedAt":     stepState.FinishedAt,
-			"previousStep":   stepState.PreviousStep,
-			"actor":          stepState.Actor,
-			"actorService":   stepState.ActorService,
-			"latestContext":  stepState.LatestContext,
-		}
-		if len(stepState.RequiredSteps) > 0 {
-			data["requiredSteps"] = stepState.RequiredSteps
-		}
-		if stepState.SuccessOrder > 0 {
-			data["successOrder"] = strconv.FormatInt(stepState.SuccessOrder, 10)
-			data["successContext"] = stepState.SuccessContext
-		}
-		return r.natsPublisher.PublishStepState(pubCtx, data)
-	}); err != nil {
-		return fmt.Errorf("failed to archive step state to NATS: %w", err)
-	}
-
-	r.logger.Info("step state archived",
-		zap.String("step_name", stepState.StepName),
-		zap.String("thread_id", stepState.ThreadID),
-	)
-	return nil
+	r.natsPublisher.SignalStepCommitted(threadID, stepName, idempotencyKey, actor)
 }
 
 func (r *ActivityRepository) GetActivityLog(ctx context.Context, threadID string) ([]map[string]interface{}, error) {

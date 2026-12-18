@@ -119,7 +119,6 @@ func finalizeRuntimeFields(cfg *Config) {
 	cfg.Archiver.Retry.InitialBackoff = time.Duration(cfg.Archiver.Retry.InitialBackoffMs) * time.Millisecond
 	cfg.Archiver.Retry.MaxBackoff = time.Duration(cfg.Archiver.Retry.MaxBackoffMs) * time.Millisecond
 	cfg.Archiver.Streams.BlockTimeout = time.Duration(cfg.Archiver.Streams.BlockTimeoutMs) * time.Millisecond
-	cfg.Archiver.Streams.StepStateFlushInterval = time.Duration(cfg.Archiver.Streams.StepStateFlushIntervalMs) * time.Millisecond
 	if cfg.Archiver.MetricsPort == 0 {
 		cfg.Archiver.MetricsPort = defaultMetricsPort
 	}
@@ -244,7 +243,6 @@ func setRuntimeDefaults(v *viper.Viper) {
 	v.SetDefault("archiver.streams.consumer_group", "archiver-group")
 	v.SetDefault("archiver.streams.batch_size", 100)
 	v.SetDefault("archiver.streams.block_timeout_ms", 1000)
-	v.SetDefault("archiver.streams.step_state_flush_interval_ms", 1000)
 }
 
 func ValidateRuntime(cfg *Config) error {
@@ -317,8 +315,8 @@ func validateNATSLimits(cfg *Config) error {
 }
 
 func validateArchiverRuntime(cfg *Config) error {
-	if cfg.Archiver.Enabled && (cfg.Archiver.Streams.BatchSize <= 0 || cfg.Archiver.Streams.BlockTimeoutMs <= 0 || cfg.Archiver.Streams.StepStateFlushIntervalMs <= 0) {
-		return fmt.Errorf("archiver batch size and flush intervals must be positive")
+	if cfg.Archiver.Enabled && (cfg.Archiver.Streams.BatchSize <= 0 || cfg.Archiver.Streams.BlockTimeoutMs <= 0) {
+		return fmt.Errorf("archiver batch size and block timeout must be positive")
 	}
 	if cfg.RuntimeMode == "writer" && !cfg.Archiver.Enabled {
 		return fmt.Errorf("writer mode requires archiver.enabled=true")
