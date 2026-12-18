@@ -131,7 +131,7 @@ test('Created By uses the creator name and does not flash an unresolved owner ID
   }
 });
 
-test('violation links open the recorded version in a new tab in all three panels', () => {
+test('violation links open the recorded version at the exact rule line in a new tab in all three panels', () => {
   const thread = { rulebookId: 'orders', rulebookName: 'Checkout', rulebookVersion: 3 };
   const check = { name: 'Fraud review', rulebook: 'Risk & Fraud', rulebookVersion: 2, status: 'violated' };
   const details = { rule: check.name, rulebook: check.rulebook, evidence: 'Retained' };
@@ -140,14 +140,38 @@ test('violation links open the recorded version in a new tab in all three panels
     renderDetail({ ...checkout, metadata: { rules: [check] } }),
     renderNotification(thread, JSON.stringify(details), [{ name: check.rulebook, version: 2 }]),
   ]) {
-    assert.match(html, /href="\/u\/rulebooks\/by-name\/Risk%20%26%20Fraud\?version=2" target="_blank" rel="noopener noreferrer"/);
+    assert.match(html, /href="\/u\/rulebooks\/by-name\/Risk%20%26%20Fraud\?version=2&amp;tab=source&amp;rule=Fraud(\+|%20)review" target="_blank" rel="noopener noreferrer"/);
     assert.match(html, /Risk &amp; Fraud v2/);
     assert.doesNotMatch(html, /\/orders\/versions/);
   }
   const html = renderNotification(thread, { ...details, rulebook: 'Checkout' });
-  assert.match(html, /href="\/u\/rulebooks\/orders\/versions\/3" target="_blank"/);
+  assert.match(html, /href="\/u\/rulebooks\/orders\/versions\/3\?tab=source&amp;rule=Fraud%20review" target="_blank"/);
   assert.match(html, /Retained/);
   assert.doesNotMatch(renderNotification(thread, 'Unstructured details'), /href=/);
+});
+
+test('findRuleLine locates rule declarations across quote styles and multiline buildRule calls', async () => {
+  const { findRuleLine, rulebookLink } = await import('../app/components/rulebooks/rulebook.ts');
+  const source = [
+    'import { rulebook, buildRule } from "@threadify/rules";',
+    '',
+    'export default rulebook("payments", [',
+    '  buildRule("Guard charge_payment ($500+)", {',
+    '    before: "charge_payment",',
+    '    check() {},',
+    '  }),',
+    '  buildRule(',
+    "    'Send receipt',",
+    '    { on: "charge_payment", check() {} }',
+    '  ),',
+    '  buildRule(`Alert on failure`, { on: "$job.failed", check() {} }),',
+    ']);',
+  ].join('\n');
+  assert.equal(findRuleLine(source, 'Guard charge_payment ($500+)'), 4);
+  assert.equal(findRuleLine(source, 'Send receipt'), 8);
+  assert.equal(findRuleLine(source, 'Alert on failure'), 12);
+  assert.equal(findRuleLine(source, 'Missing rule'), undefined);
+  assert.equal(rulebookLink('payments', 2, 'Send receipt'), '/u/rulebooks/by-name/payments?version=2&tab=source&rule=Send+receipt');
 });
 
 test('bundled violations link each source rulebook once, using its recorded version', () => {

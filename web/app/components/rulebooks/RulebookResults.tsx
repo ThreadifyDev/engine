@@ -80,7 +80,9 @@ function RulesBroken({ results }: { results: Results }) {
           return (
             <li key={rule.rule} className="px-5 py-4 sm:px-6">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="min-w-0 break-all text-sm font-semibold text-stone-900">{rule.rule}</span>
+                <Link to={`?tab=source&rule=${encodeURIComponent(rule.rule)}`} className={`min-w-0 break-all text-sm font-semibold text-stone-900 underline decoration-stone-400 underline-offset-2 hover:decoration-ink ${focus}`}>
+                  {rule.rule}
+                </Link>
                 <Severity value={rule.severity} />
                 <span className="ml-auto text-sm text-stone-700">{rule.threads.toLocaleString()} {rule.threads === 1 ? 'thread' : 'threads'} <span className="text-stone-500">· {share}%</span></span>
               </div>
@@ -109,7 +111,9 @@ function LatestViolations({ results }: { results: Results }) {
         {results.recent.map((item, index) => (
           <li key={`${item.threadId}-${item.at}-${index}`} className="px-5 py-4 sm:px-6">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 break-all text-sm font-semibold text-stone-900">{item.rule}</span>
+              <Link to={`?tab=source&rule=${encodeURIComponent(item.rule)}`} className={`min-w-0 break-all text-sm font-semibold text-stone-900 underline decoration-stone-400 underline-offset-2 hover:decoration-ink ${focus}`}>
+                {item.rule}
+              </Link>
               <Severity value={item.severity} />
             </div>
             <p className="mt-1 break-words text-sm text-stone-600">{item.message}</p>

@@ -41,7 +41,7 @@ function NextCard({ next, source, thread, flow, now }: ExpectationProps & {
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-stone-600">
         {source && <span>After <strong>{source}</strong></span>}
         {next.rulebook ? (
-          <ThreadRulebookLink name={next.rulebook} version={version} thread={thread}>
+          <ThreadRulebookLink name={next.rulebook} version={version} rule={next.rule || undefined} thread={thread}>
             <span>{next.rule || next.rulebook}</span>
           </ThreadRulebookLink>
         ) : next.rule}
@@ -102,7 +102,7 @@ export function SequenceExpectations({ thread, flow, showRules }: ExpectationPro
           {timers.map((timer, i) => (
             <div key={i} className="flex flex-wrap items-baseline gap-x-3 rounded-lg bg-cloud-light px-3 py-2 text-sm font-bold">
               {timer.rulebook ? (
-                <ThreadRulebookLink name={timer.rulebook} thread={thread}
+                <ThreadRulebookLink name={timer.rulebook} rule={timer.rule || undefined} thread={thread}
                   version={flow?.rulebooks?.find(book => book.name === timer.rulebook)?.version}>
                   <span>{timer.rule}</span>
                 </ThreadRulebookLink>

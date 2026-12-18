@@ -184,7 +184,43 @@ export function comparedWith(versions: number[], version: number): number {
   return sorted.find(v => v > version) ?? version;
 }
 
-/** Opens a rulebook by name, at a version when one is given. */
-export function rulebookLink(name: string, version?: number) {
-  return '/u/rulebooks/by-name/' + encodeURIComponent(name) + (version ? `?version=${version}` : '');
+/** Opens a rulebook by name, at a version and/or rule source line when given. */
+export function rulebookLink(name: string, version?: number, rule?: string) {
+  const params = new URLSearchParams();
+  if (version) params.set('version', String(version));
+  if (rule) {
+    params.set('tab', 'source');
+    params.set('rule', rule);
+  }
+  const query = params.toString();
+  return '/u/rulebooks/by-name/' + encodeURIComponent(name) + (query ? `?${query}` : '');
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function lineNumberAt(source: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    if (source.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
+/** Finds the 1-based line number where `ruleName` is declared in a code rulebook's source. */
+export function findRuleLine(source?: string | null, ruleName?: string | null): number | undefined {
+  const target = ruleName?.trim();
+  if (!source || !target) return undefined;
+  const escaped = escapeRegExp(target);
+  const patterns = [
+    new RegExp(`\\bbuildRule\\s*\\(\\s*(['"\`])${escaped}\\1`),
+    new RegExp(`\\bname\\s*:\\s*(['"\`])${escaped}\\1`),
+    new RegExp(`(['"\`])${escaped}\\1`),
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(source);
+    if (match) return lineNumberAt(source, match.index);
+  }
+  return undefined;
 }

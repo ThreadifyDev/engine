@@ -11,6 +11,8 @@ export default function RulebookByName() {
   const { name = '' } = useParams();
   const [params] = useSearchParams();
   const version = Number(params.get('version')) || undefined;
+  const tab = params.get('tab');
+  const rule = params.get('rule');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -23,11 +25,16 @@ export default function RulebookByName() {
       .then(id => {
         if (cancelled) return;
         if (!id) throw new Error(`Rulebook "${name}" wasn't found.`);
-        navigate(version ? `/u/rulebooks/${id}/versions/${version}` : `/u/rulebooks/${id}`, { replace: true });
+        const next = new URLSearchParams();
+        if (tab) next.set('tab', tab);
+        if (rule) next.set('rule', rule);
+        const query = next.toString();
+        const base = version ? `/u/rulebooks/${id}/versions/${version}` : `/u/rulebooks/${id}`;
+        navigate(query ? `${base}?${query}` : base, { replace: true });
       })
       .catch(cause => { if (!cancelled) setError(cause instanceof Error ? cause.message : `Rulebook "${name}" wasn't found.`); });
     return () => { cancelled = true; };
-  }, [name, version, navigate]);
+  }, [name, version, tab, rule, navigate]);
 
   return (
     <AppLayout>

@@ -4,12 +4,13 @@ import {
 } from 'lucide-react';
 import { ThreadRulebookLink } from './ThreadRulebookLink';
 import type {
-  AttachedRuleCheck, ComparisonFlowNode, ComparisonRulebookInfo, ComparisonTimer, StepDenial, JobRunInfo,
+  AttachedRuleCheck, ComparisonFlowNode, ComparisonRulebookInfo, ComparisonTimer, StepDenial, JobRunInfo, Thread,
 } from '~/lib/graphql';
 import { attachedRulesOf, formatStepDuration, formatTimerDelta, nodeMeta } from './comparison-layout';
 
 const STATUS_BADGE: Record<string, [string, string]> = {
   passed: ['Passed', 'bg-green-200 text-ink border-ink'],
+  triggered: ['Triggered', 'bg-cloud-light text-ink border-ink'],
   completed: ['Completed', 'bg-green-200 text-ink border-ink'],
   hit: ['Fired', 'bg-green-200 text-ink border-ink'],
   violated: ['Violated', 'bg-peach text-ink border-ink'],
@@ -42,9 +43,10 @@ const fmtTime = (iso?: string) => {
 };
 
 export function ComparisonNodeDetail({
-  node, jobRuns, timers, rulebooks, onOpenActualStep,
+  node, thread, jobRuns, timers, rulebooks, onOpenActualStep,
 }: {
   node: ComparisonFlowNode;
+  thread?: Pick<Thread, 'rulebookName' | 'rulebookVersion' | 'rulebookId'>;
   jobRuns: JobRunInfo[];
   timers: ComparisonTimer[];
   rulebooks?: ComparisonRulebookInfo[];
@@ -113,7 +115,7 @@ export function ComparisonNodeDetail({
           {m.rulebook && (
             <div className="flex items-center gap-2 rounded-xl border-2 border-ink/20 bg-white px-3.5 py-2.5">
               <BookOpen className="h-4 w-4 shrink-0 text-stone-500" />
-              <ThreadRulebookLink name={m.rulebook} version={m.rulebookVersion} />
+              <ThreadRulebookLink name={m.rulebook} version={m.rulebookVersion} rule={node.label} thread={thread} />
             </div>
           )}
           {m.description && <p className="rounded-xl border border-stone-200 bg-white p-3.5 text-sm text-stone-700">{m.description}</p>}
@@ -191,7 +193,7 @@ export function ComparisonNodeDetail({
                     {rule.trigger && (
                       <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono font-bold text-stone-700">{rule.trigger}</span>
                     )}
-                    {rule.rulebook && <ThreadRulebookLink name={rule.rulebook} version={rule.rulebookVersion} />}
+                    {rule.rulebook && <ThreadRulebookLink name={rule.rulebook} version={rule.rulebookVersion} rule={rule.name} />}
                   </div>
                 </div>
 
@@ -319,7 +321,7 @@ export function ComparisonNodeDetail({
             <div key={idx} className="rounded-xl border-2 border-ink bg-red-50 p-3 text-xs space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold text-ink">{v.rule || 'Rule violation'}</span>
-                {v.rulebook && <ThreadRulebookLink name={v.rulebook} version={v.rulebookVersion ?? rulebooks?.find(book => book.name === v.rulebook)?.version} />}
+                {v.rulebook && <ThreadRulebookLink name={v.rulebook} version={v.rulebookVersion ?? rulebooks?.find(book => book.name === v.rulebook)?.version} rule={v.rule || undefined} />}
                 {v.severity && <span className={`rounded border px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${SEV_CLS[v.severity] ?? SEV_CLS.major}`}>{v.severity}</span>}
               </div>
               <p className="text-stone-800">{v.message}</p>
@@ -336,7 +338,7 @@ export function ComparisonNodeDetail({
           <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase text-coral">
             <Ban className="h-3.5 w-3.5" /> Denied attempts ({denials.reduce((s, d) => s + (d.count || 1), 0)})
           </div>
-          {denials.map((d, i) => <DenialCard key={`${d.step}-${d.rule}-${i}`} denial={d} />)}
+          {denials.map((d, i) => <DenialCard key={`${d.step}-${d.rule}-${i}`} denial={d} thread={thread} />)}
         </div>
       )}
 
@@ -350,7 +352,8 @@ export function ComparisonNodeDetail({
   );
 }
 
-function DenialCard({ denial: d }: { denial: StepDenial }) {
+function DenialCard({ denial: d, thread }: { denial: StepDenial; thread?: Pick<Thread, 'rulebookName' | 'rulebookVersion' | 'rulebookId'> }) {
+  const linkableRule = d.rule && !d.rule.startsWith('$') && thread?.rulebookName;
   return (
     <div className="rounded-xl border-2 border-ink bg-white p-3 text-xs space-y-1 shadow-sm">
       <div className="flex items-center justify-between gap-2">
@@ -358,8 +361,17 @@ function DenialCard({ denial: d }: { denial: StepDenial }) {
         <span className="rounded-full border border-ink bg-coral/30 px-2 py-0.5 text-[10px] font-extrabold text-ink">{d.count}× denied</span>
       </div>
       <p className="text-stone-800">{d.message}</p>
-      <div className="flex flex-wrap gap-x-3 text-[11px] text-stone-500">
-        <span>Rule: <code className="font-mono text-ink">{d.rule}</code></span>
+      <div className="flex flex-wrap items-center gap-x-3 text-[11px] text-stone-500">
+        <span className="inline-flex items-center gap-1">
+          Rule:{' '}
+          {linkableRule ? (
+            <ThreadRulebookLink name={thread.rulebookName!} rule={d.rule} thread={thread} className="inline-flex items-center gap-1 font-mono font-bold text-ink underline decoration-stone-400 underline-offset-2 hover:decoration-ink">
+              <code>{d.rule}</code>
+            </ThreadRulebookLink>
+          ) : (
+            <code className="font-mono text-ink">{d.rule}</code>
+          )}
+        </span>
         {d.actor && <span>Actor: <code className="font-mono text-ink">{d.actor}</code></span>}
         <span>Last: {fmtTime(d.lastAt)}</span>
       </div>
@@ -407,14 +419,14 @@ export function OmittedStepsDetail({
   );
 }
 
-export function DenialsListDetail({ denials }: { denials: StepDenial[] }) {
+export function DenialsListDetail({ denials, thread }: { denials: StepDenial[]; thread?: Pick<Thread, 'rulebookName' | 'rulebookVersion' | 'rulebookId'> }) {
   return (
     <div className="space-y-3 text-xs">
       <div className="rounded-xl border-2 border-ink bg-coral/15 p-4 text-stone-700">
         <div className="flex items-center gap-2 font-extrabold text-ink"><ShieldAlert className="h-4 w-4" /> Blocked step attempts</div>
         <p className="mt-1">Coalesced <code className="font-mono">can()</code> denials, <code className="font-mono">$next.strict</code> blocks, and disallowed step attempts.</p>
       </div>
-      {denials.length === 0 ? <p className="text-stone-500">No steps were denied on this thread.</p> : denials.map((d, i) => <DenialCard key={`${d.step}-${d.rule}-${i}`} denial={d} />)}
+      {denials.length === 0 ? <p className="text-stone-500">No steps were denied on this thread.</p> : denials.map((d, i) => <DenialCard key={`${d.step}-${d.rule}-${i}`} denial={d} thread={thread} />)}
     </div>
   );
 }

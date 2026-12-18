@@ -118,6 +118,9 @@ export interface StepRules {
   validations: ValidationResultInfo[];
   shared: boolean;
   issueCount: number;
+  deniedCount?: number;
+  triggeredCount?: number;
+  stepFailed?: boolean;
   warningOnly: boolean;
   message?: string;
 }
@@ -166,25 +169,30 @@ export function executionRules(thread: Thread, flow?: ThreadComparisonFlow) {
     if (!matched.has(step)) matched.set(step, []);
     matched.get(step)!.push(v);
   }
-  const metadata = new Map((flow?.nodes ?? []).filter(n => n.kind === 'step' && n.actual)
-    .map(n => [n.metadata?.stepName ?? n.label, n.metadata]));
+  const stepNodes = new Map((flow?.nodes ?? []).filter(n => n.kind === 'step' && n.actual)
+    .map(n => [n.metadata?.stepName ?? n.label, n]));
   const results = new Map<StepStateInfo, StepRules>();
   for (const step of steps) {
-    const meta = metadata.get(step.stepName);
+    const node = stepNodes.get(step.stepName);
+    const meta = node?.metadata;
     const shared = counts.get(step.stepName)! > 1 || meta?.instanceCount > 1 ||
       (meta?.idempotencyKey != null && meta.idempotencyKey !== step.idempotencyKey);
     const checks: AttachedRuleCheck[] = !shared && Array.isArray(meta?.rules)
-      ? meta.rules.filter((r: AttachedRuleCheck) => r.status !== 'unreached' && r.status !== 'denied') : [];
+      ? meta.rules.filter((r: AttachedRuleCheck) => r.status !== 'unreached') : [];
     const validations = matched.get(step) ?? [];
     const issues = validations.filter(hasIssue);
     const violated = checks.filter(c => c.status === 'violated');
+    const denied = checks.filter(c => c.status === 'denied');
     const issueCount = issues.reduce((n, v) => n + (v.validations?.length || v.totalValidations || 1), 0)
       || violated.length || (step.status === 'violated' ? 1 : 0);
+    const deniedCount = denied.reduce((n, c) => n + (c.denialCount || c.denials?.length || 1), 0);
+    const triggeredCount = checks.filter(c => c.status === 'triggered').length;
+    const stepFailed = step.status === 'failed' || step.status === 'error';
     const warningOnly = issues.length > 0
       ? issues.every(v => v.warningCount > 0 && !v.hasCriticalViolation && !v.criticalCount && v.warningCount >= (v.validations?.length ?? 0))
       : violated.length > 0 && violated.every(c => c.severity === 'warning');
-    results.set(step, { checks, validations, shared, issueCount, warningOnly,
-      message: issues[0]?.validations?.[0]?.message ?? violated[0]?.message });
+    results.set(step, { checks, validations, shared, issueCount, deniedCount, triggeredCount, stepFailed, warningOnly,
+      message: issues[0]?.validations?.[0]?.message ?? violated[0]?.message ?? denied[0]?.message });
   }
   return results;
 }

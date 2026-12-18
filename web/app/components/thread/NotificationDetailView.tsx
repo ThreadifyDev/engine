@@ -23,10 +23,14 @@ function record(value: unknown): Record<string, unknown> {
 
 // A single notification may bundle violations from several imported rulebooks.
 function violationBooks(fields: Record<string, unknown>, books: ComparisonRulebookInfo[]) {
-  const sources = Array.isArray(fields.violations)
-    ? fields.violations.map(item => record(record(item).details))
+  const sources: Record<string, unknown>[] = Array.isArray(fields.violations)
+    ? fields.violations.map(item => {
+      const obj = record(item);
+      const det = record(obj.details);
+      return { ...det, rule: det.rule ?? obj.rule };
+    })
     : [];
-  const links = new Map<string, { name: string; version?: number }>();
+  const links = new Map<string, { name: string; version?: number; rule?: string }>();
   for (const entry of sources.length ? sources : [fields]) {
     const source = typeof entry.sourceRulebook === 'string' && entry.sourceRulebook.trim();
     const name = source || entry.rulebook || fields.rulebook;
@@ -34,7 +38,10 @@ function violationBooks(fields: Record<string, unknown>, books: ComparisonRulebo
     const version = Number(source ? entry.sourceVersion : entry.rulebookVersion);
     const pinned = Number.isSafeInteger(version) && version > 0
       ? version : books.find(book => book.name === name)?.version;
-    links.set(`${name}@${pinned}`, { name, version: pinned });
+    const rawRule = typeof entry.rule === 'string' ? entry.rule.trim() : '';
+    const rule = rawRule || undefined;
+    const key = rule ? `${name}@${pinned}#${rule}` : `${name}@${pinned}`;
+    links.set(key, { name, version: pinned, rule });
   }
   return links;
 }

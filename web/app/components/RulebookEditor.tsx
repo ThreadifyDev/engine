@@ -1,9 +1,9 @@
 import CodeMirror from '@uiw/react-codemirror';
-import { EditorView } from '@codemirror/view';
+import { Decoration, EditorView, ViewPlugin } from '@codemirror/view';
 import { javascript } from '@codemirror/lang-javascript';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 const codeColors = HighlightStyle.define([
   { tag: tags.keyword, color: '#7c3aed' },
@@ -24,6 +24,35 @@ interface RulebookEditorProps {
   appearance?: 'default' | 'soft' | 'chat';
   ariaLabel?: string;
   wrapLines?: boolean;
+  highlightLine?: number;
+}
+
+const highlightedLineDeco = Decoration.line({ class: 'cm-highlighted-rule-line' });
+
+function highlightLineExtension(lineNumber?: number) {
+  if (!lineNumber || lineNumber < 1) return [];
+  return [
+    ViewPlugin.fromClass(class {
+      decorations;
+      constructor(view: EditorView) {
+        this.decorations = this.build(view);
+      }
+      update(update: { docChanged: boolean; view: EditorView }) {
+        if (update.docChanged) this.decorations = this.build(update.view);
+      }
+      build(view: EditorView) {
+        if (lineNumber > view.state.doc.lines) return Decoration.none;
+        const line = view.state.doc.line(lineNumber);
+        return Decoration.set([highlightedLineDeco.range(line.from)]);
+      }
+    }, { decorations: v => v.decorations }),
+    EditorView.baseTheme({
+      '.cm-highlighted-rule-line': {
+        backgroundColor: '#fef08a',
+        boxShadow: 'inset 3px 0 0 #ca8a04',
+      },
+    }),
+  ];
 }
 
 export default function RulebookEditor({
@@ -35,11 +64,27 @@ export default function RulebookEditor({
   appearance = 'default',
   ariaLabel = 'Rulebook source',
   wrapLines = true,
+  highlightLine,
 }: RulebookEditorProps) {
+  const viewRef = useRef<EditorView | null>(null);
+  const scrollToHighlight = useCallback((view: EditorView | null, targetLine?: number) => {
+    if (!view || !targetLine || targetLine < 1 || targetLine > view.state.doc.lines) return;
+    const line = view.state.doc.line(targetLine);
+    requestAnimationFrame(() => {
+      view.dispatch({
+        selection: { anchor: line.from },
+        effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+      });
+    });
+  }, []);
+  useEffect(() => {
+    scrollToHighlight(viewRef.current, highlightLine);
+  }, [highlightLine, value, scrollToHighlight]);
   const extensions = useMemo(() => [
     javascript({ typescript: true }),
     syntaxHighlighting(codeColors),
     ...(wrapLines ? [EditorView.lineWrapping] : []),
+    ...highlightLineExtension(highlightLine),
     EditorView.contentAttributes.of({ 'aria-label': ariaLabel, spellcheck: 'false' }),
     ...(appearance !== 'default' ? [EditorView.theme({
       '&': { backgroundColor: '#fff', color: '#1e293b' },
@@ -51,7 +96,7 @@ export default function RulebookEditor({
       '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#f1f5f9' },
       '.cm-cursor': { borderLeftColor: '#334155' },
     })] : []),
-  ], [appearance, ariaLabel, wrapLines]);
+  ], [appearance, ariaLabel, wrapLines, highlightLine]);
   return (
     <div className={appearance === 'default' ? 'border-2 border-black' : 'min-w-0 overflow-hidden'}>
       <CodeMirror
@@ -60,6 +105,10 @@ export default function RulebookEditor({
         extensions={extensions}
         indentWithTab
         onChange={onChange}
+        onCreateEditor={view => {
+          viewRef.current = view;
+          scrollToHighlight(view, highlightLine);
+        }}
         placeholder={placeholder}
         readOnly={readOnly}
         basicSetup={{

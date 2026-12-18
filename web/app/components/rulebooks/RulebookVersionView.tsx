@@ -8,7 +8,7 @@ import { graphqlClient } from '~/lib/graphql';
 import RulebookLifecycle from '~/components/rulebooks/RulebookLifecycle';
 import RulebookResults from '~/components/rulebooks/RulebookResults';
 import {
-  codeRules, defaultVersion, displayDate, displayStatus, rulebookLink,
+  codeRules, defaultVersion, displayDate, displayStatus, findRuleLine, rulebookLink,
   type RulebookImport, type RulebookVersion, type RulebookVersionsInfo,
 } from '~/components/rulebooks/rulebook';
 import { actorIds, actorName, importedVersion, versionTab, type VersionTab } from '~/components/rulebooks/results';
@@ -47,7 +47,7 @@ function ImportedRulebook({ item, info, loading, failed }: { item: RulebookImpor
         <p className="px-5 py-4 text-sm text-stone-500 sm:px-6">Version {target.version} of {item.name} isn&apos;t available.</p>
       ) : (
         <>
-          {rules.length ? <RuleList rules={rules} muted /> : <p className="px-5 py-4 text-sm text-stone-500 sm:px-6">This version has no rules.</p>}
+          {rules.length ? <RuleList rules={rules} muted sourceLinkFor={ruleName => rulebookLink(item.name, target.version, ruleName)} /> : <p className="px-5 py-4 text-sm text-stone-500 sm:px-6">This version has no rules.</p>}
           {nested.length > 0 && (
             <p className="border-t border-stone-100 px-5 py-3 text-xs text-stone-500 sm:px-6">
               It imports {nested.map((child, index) => (
@@ -94,7 +94,7 @@ function CodeRulebookBody({ versionData }: { versionData: RulebookVersion }) {
   return (
     <div className="min-w-0 space-y-5">
       <section aria-label="Rules in this version" className="overflow-hidden rounded-xl border border-stone-200 bg-white">
-        {rules.length ? <RuleList rules={rules} expandable /> : (
+        {rules.length ? <RuleList rules={rules} expandable sourceLinkFor={ruleName => `?tab=source&rule=${encodeURIComponent(ruleName)}`} /> : (
           <p className="px-5 py-4 text-sm text-stone-500">This version has no local rules.</p>
         )}
       </section>
@@ -103,16 +103,25 @@ function CodeRulebookBody({ versionData }: { versionData: RulebookVersion }) {
   );
 }
 
-function RulebookSource({ versionData, uploadedBy, sharedFromOtherTeam }: {
+function RulebookSource({ versionData, uploadedBy, sharedFromOtherTeam, highlightRule }: {
   versionData: RulebookVersion;
   uploadedBy?: string | null;
   sharedFromOtherTeam?: boolean;
+  highlightRule?: string;
 }) {
+  const highlightLine = findRuleLine(versionData.source, highlightRule);
   return (
     <section aria-label="Rulebook source" className="min-w-0 space-y-3">
-      <p className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">
-        Uploaded {displayDate(versionData.createdAt)}{uploadedBy && ` by ${uploadedBy}`}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">
+          Uploaded {displayDate(versionData.createdAt)}{uploadedBy && ` by ${uploadedBy}`}
+        </p>
+        {highlightRule && highlightLine && (
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-400 bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-950">
+            {highlightRule} · line {highlightLine}
+          </span>
+        )}
+      </div>
       <p className="text-sm text-stone-600">
         {sharedFromOtherTeam
           ? 'This shared rulebook is read-only. You can import it into your team’s rulebooks.'
@@ -121,7 +130,7 @@ function RulebookSource({ versionData, uploadedBy, sharedFromOtherTeam }: {
       {versionData.source ? (
         <div className="overflow-hidden rounded-xl border border-stone-200">
           <Suspense fallback={<p role="status" className="p-4 text-sm">Loading source…</p>}>
-            <RulebookEditor value={versionData.source} readOnly appearance="soft" height="min(60vh, 36rem)" onChange={() => {}} />
+            <RulebookEditor value={versionData.source} readOnly appearance="soft" height="min(60vh, 36rem)" highlightLine={highlightLine} onChange={() => {}} />
           </Suspense>
         </div>
       ) : <p className="text-sm text-stone-500">No source available.</p>}
@@ -142,6 +151,7 @@ function VersionTabs({ current, count, showResults }: { current: VersionTab; cou
     if (key === 'rules') next.delete('tab');
     else next.set('tab', key);
     if (key !== 'results') next.delete('days');
+    if (key !== 'source') next.delete('rule');
     const query = next.toString();
     return query ? `?${query}` : '?';
   };
@@ -168,7 +178,8 @@ export default function RulebookVersionView({ id, version, lifecycle, sharedFrom
     staleTime: 5 * 60 * 1000,
   });
   const [searchParams] = useSearchParams();
-  const requested = versionTab(searchParams.get('tab'));
+  const highlightRule = searchParams.get('rule') || undefined;
+  const requested = versionTab(searchParams.get('tab') ?? (highlightRule ? 'source' : null));
   const tab = requested === 'results' && !lifecycle ? 'rules' : requested;
   const ids = actorIds(versionData?.createdBy, versionData?.publishedBy);
   // Team members and service accounts, by ID; a missing name falls back to a short ID.
@@ -203,7 +214,7 @@ export default function RulebookVersionView({ id, version, lifecycle, sharedFrom
           <RulebookResults name={lifecycle.name} version={version}
             status={displayStatus(version, data.status, lifecycle.info)} defaultVersion={defaultVersion(lifecycle.info)} />
         ) : tab === 'source' ? (
-          <RulebookSource versionData={data} uploadedBy={uploadedBy} sharedFromOtherTeam={sharedFromOtherTeam} />
+          <RulebookSource versionData={data} uploadedBy={uploadedBy} sharedFromOtherTeam={sharedFromOtherTeam} highlightRule={highlightRule} />
         ) : (
           <CodeRulebookBody versionData={data} />
         )}

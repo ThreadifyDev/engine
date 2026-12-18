@@ -842,6 +842,7 @@ export default function ThreadDetailPage() {
           >
             <ComparisonNodeDetail
               node={currentComparisonNode}
+              thread={thread}
               rulebooks={comparisonFlow.rulebooks}
               jobRuns={comparisonFlow.jobRuns}
               timers={comparisonFlow.timers}
@@ -876,7 +877,7 @@ export default function ThreadDetailPage() {
             title="Denied Step Attempts"
             width="md"
           >
-            <DenialsListDetail denials={(activeTab === 'comparison' ? comparisonFlow?.denials : thread.denials) ?? []} />
+            <DenialsListDetail denials={(activeTab === 'comparison' ? comparisonFlow?.denials : thread.denials) ?? []} thread={thread} />
           </RightSidebar>
         )}
 

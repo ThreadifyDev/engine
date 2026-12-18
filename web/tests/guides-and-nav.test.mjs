@@ -193,7 +193,7 @@ test('RulebookGettingStarted renders CLI and thread-generation cards via shared 
 
 test('trigger-only guide pairs service registration with the rule that dispatches it', () => {
   const html = renderTriggerOnlyGuide();
-  assert.match(html, /triggerOnly: true/);
+  assert.match(html, /triggeredStep\(&quot;send_receipt&quot;/);
   assert.match(html, /steps: \[sendReceipt\]/);
   assert.match(html, /triggerStep\(&quot;send_receipt&quot;/);
   assert.match(html, /Python/);

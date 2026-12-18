@@ -247,7 +247,7 @@ test('active sequence names the rule source only when known and immediately clea
   assert.match(html,/1 of 2 expected steps reached/);
   assert.match(html,/Authorize.*Reserve.*Risk.*No steps are running/);
   assert.match(html,/Required next.*Capture.*After <strong>Risk/);
-  assert.match(html,/href="\/u\/rulebooks\/by-name\/checkout\?version=3" target="_blank"/);
+  assert.match(html,/href="\/u\/rulebooks\/by-name\/checkout\?version=3&amp;tab=source&amp;rule=Settle" target="_blank"/);
   assert.doesNotMatch(live(thread),/After <strong>/);
   assert.doesNotMatch(live(thread,{...flow,nodes:[node,{...node,label:'Reserve'}]}),/After <strong>/);
   const cleared = live({...thread,nextSteps:[]}, flow);
@@ -416,4 +416,32 @@ test('a recorded skipped step still satisfies require.has and retains its link',
   const html = compiled.exports.renderPrevious({ requiredSteps: [report] }, [report]);
   assert.match(html, /Check returned true.*Recorded · skipped/);
   assert.doesNotMatch(html, /disabled/);
+});
+
+test('failed steps never show green passed rule badges; they show triggered, denied, violated, or failed', () => {
+  const failedRefund = { ...step('refund_order', '100', '120'), status: 'failed' };
+
+  // Failed step whose rule returned backend status "triggered" -> "1 triggered", not "1 passed"
+  const triggeredNode = {
+    id: 'step:refund_order', kind: 'step', label: 'refund_order', actual: true,
+    metadata: { rules: [{ name: 'Freeze account on failed refund', rulebook: 'guards', status: 'triggered' }] },
+  };
+  const htmlTriggered = render({ status: 'completed', steps: [failedRefund] }, true, { hasRulebook: true, nodes: [triggeredNode], edges: [] });
+  assert.match(htmlTriggered, /1 triggered/);
+  assert.doesNotMatch(htmlTriggered, /1 passed/);
+
+  // Failed step whose rule produced no violation/denial/trigger -> "Failed", not "1 passed"
+  const noOutputNode = {
+    id: 'step:refund_order', kind: 'step', label: 'refund_order', actual: true,
+    metadata: { rules: [{ name: 'Check refund', rulebook: 'guards', status: 'passed' }] },
+  };
+  const htmlFailed = render({ status: 'completed', steps: [failedRefund] }, true, { hasRulebook: true, nodes: [noOutputNode], edges: [] });
+  assert.match(htmlFailed, />Failed</);
+  assert.doesNotMatch(htmlFailed, /1 passed/);
+
+  // Denied rule -> "1 denied", not "1 passed"
+  const deniedNode = { id: 'step:charge', kind: 'step', label: 'charge', actual: true, metadata: { rules: [{ name: 'Limit', rulebook: 'guards', status: 'denied', denialCount: 1 }] } };
+  const htmlDenied = render({ status: 'completed', steps: [step('charge', '100', '120')] }, true, { hasRulebook: true, nodes: [deniedNode], edges: [] });
+  assert.match(htmlDenied, /1 denied/);
+  assert.doesNotMatch(htmlDenied, /1 passed/);
 });

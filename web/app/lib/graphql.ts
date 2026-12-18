@@ -395,7 +395,7 @@ export interface AttachedRuleCheck {
   severity: string;
   description?: string;
   trigger: string;
-  status: 'passed' | 'violated' | 'denied' | 'timer_pending' | 'timer_cancelled' | 'unreached' | string;
+  status: 'passed' | 'triggered' | 'violated' | 'denied' | 'timer_pending' | 'timer_cancelled' | 'unreached' | string;
   message?: string;
   stepReferences?: string[];
   timerDeadlineAt?: string;
