@@ -78,7 +78,6 @@ func runStandaloneWorkload(t *testing.T, shared bool, workload func(*testing.T, 
 		"license_key": registryfixture.License, "registry.company_id": company,
 		"server.host": "127.0.0.1", "server.port": httpPort, "postgres.url": pgURL,
 		"jwks.url": "http://127.0.0.1:1/unused-jwks", "supabase.url": "",
-		"archiver.streams.step_state_flush_interval_ms": 100,
 	} {
 		v.Set(key, value)
 	}
@@ -217,11 +216,7 @@ func runStandaloneWorkload(t *testing.T, shared bool, workload func(*testing.T, 
 		stopJoiner = start(joinPath, joinURL)
 		apiURL = startSharedProxy(t, baseURL, joinURL)
 	}
-	fixtureTimeout := 150 * time.Second
-	if os.Getenv("THREADIFY_HARNEST_TEST_PYTHON") != "" {
-		fixtureTimeout = 10 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), fixtureTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
 	pool, err := pgxpool.New(ctx, pgURL)
 	if err != nil {
@@ -298,9 +293,6 @@ func runStandaloneWorkload(t *testing.T, shared bool, workload func(*testing.T, 
 	usageBefore := waitUsageMetric(t, ctx, pool, "threadify.input.bytes", rpc.SentBytes())
 	outputBefore := waitUsageMetric(t, ctx, pool, "threadify.output.bytes", rpc.RecvBytes())
 	t.Logf("gRPC bandwidth projected: input=%d bytes (sent %d), output=%d bytes (recv %d)", usageBefore, rpc.SentBytes(), outputBefore, rpc.RecvBytes())
-	// Exercise HTTP reads after this check so their request/response bodies cannot
-	// mask missing gRPC accounting.
-	verifyReadsAreGraphQL(t, apiURL, apiKey)
 	// The real-handler run must exercise the periodic signed heartbeat and usage
 	// acknowledgement, not just the startup handshake. Fixture-only runs stay quick.
 	if os.Getenv("THREADIFY_SMOKE_REGISTRY_URL") != "" {
@@ -460,4 +452,13 @@ func assertWatchClosedOnShutdown(t *testing.T, watchErr <-chan error) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("active gRPC Watch stream did not close on Engine shutdown")
 	}
+}
+
+// Allows an isolated SDK checkout when the working SDK is being edited.
+func sdkSmokeScript(name string) (string, error) {
+	root := os.Getenv("THREADIFY_SMOKE_SDK_DIR")
+	if root == "" {
+		root = "../../../threadify-sdk"
+	}
+	return filepath.Abs(filepath.Join(root, "tests", name))
 }

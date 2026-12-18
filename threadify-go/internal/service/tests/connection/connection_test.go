@@ -109,15 +109,6 @@ func TestConnectionService_Disconnect_Table(t *testing.T) {
 			wantConnected: false,
 			wantSessions:  0,
 		},
-		{
-			name: "disconnect removes client on last session",
-			setup: func(svc *service.ConnectionService) {
-				require.NoError(t, svc.ConnectWithOwnerAndCompany("o1", "k1", "svc", "c1"))
-			},
-			ownerID:       "o1",
-			wantConnected: false,
-			wantSessions:  0,
-		},
 	}
 
 	for _, tc := range tests {

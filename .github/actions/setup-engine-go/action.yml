@@ -1,5 +1,5 @@
 name: Set up Engine Go cache
-description: Share compiled packages between Engine validation and publishing.
+description: Cache Go module downloads for Engine validation and publishing without uploading multi-GB build caches.
 runs:
   using: composite
   steps:
@@ -8,20 +8,14 @@ runs:
       with:
         go-version-file: threadify-go/go.mod
         cache: false
-    - name: Locate Go caches
+    - name: Locate Go module cache
       id: paths
       shell: bash
       run: |
-        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
         echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@v6
       with:
-        path: |
-          ${{ steps.paths.outputs.build }}
-          ${{ steps.paths.outputs.modules }}
-        # Refresh on each commit; both jobs use the same key. Dependency-only
-        # keys are immutable and never retain compilation of later source edits.
-        key: engine-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('threadify-go/go.mod', 'threadify-go/go.sum', 'threadify-go/shared/go.mod', 'threadify-go/shared/go.sum', 'threadify-go/tests/go.mod', 'threadify-go/tests/go.sum') }}-${{ github.sha }}
+        path: ${{ steps.paths.outputs.modules }}
+        key: engine-gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('threadify-go/go.mod', 'threadify-go/go.sum', 'threadify-go/shared/go.mod', 'threadify-go/shared/go.sum') }}
         restore-keys: |
-          engine-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('threadify-go/go.mod', 'threadify-go/go.sum', 'threadify-go/shared/go.mod', 'threadify-go/shared/go.sum', 'threadify-go/tests/go.mod', 'threadify-go/tests/go.sum') }}-
-          engine-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+          engine-gomod-v1-${{ runner.os }}-${{ runner.arch }}-

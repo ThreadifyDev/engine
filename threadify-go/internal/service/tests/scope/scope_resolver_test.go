@@ -4,13 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/internal/config"
-	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/service"
-	enginemocks "github.com/threadify/engine/internal/service/mocks/engine"
-	"github.com/threadify/engine/internal/service/tests/common"
 	"go.uber.org/zap"
 )
 
@@ -77,85 +73,38 @@ func TestScopeResolver_ValidateConfig(t *testing.T) {
 	}
 }
 
-type scopeResolveCase struct {
-	name string
-
-	threadID      string
-	userID        string
-	role          string
-	isCreator     bool
-	explicitScope *string
-
-	expectThreadCall bool
-	thread           *domain.Thread
-	threadErr        error
-
-	want    string
-	wantErr bool
-}
-
-func TestScopeResolver_ResolveScope_Creator(t *testing.T) {
+func TestScopeResolver_ResolveScope(t *testing.T) {
 	r := service.NewScopeResolver(testScopeResolverCfg, nil, zap.NewNop())
-	got, err := r.ResolveScope(context.Background(), "t1", "u1", "merchant", true, nil)
-	require.NoError(t, err)
-	require.Equal(t, "owner", got)
-}
 
-func TestScopeResolver_ResolveScope_ExplicitScope(t *testing.T) {
-	tests := []struct {
+	t.Run("creator gets default owner scope", func(t *testing.T) {
+		got, err := r.ResolveScope(context.Background(), "t1", "u1", "merchant", true, nil)
+		require.NoError(t, err)
+		require.Equal(t, "owner", got)
+	})
+
+	t.Run("non-creator without explicit scope falls back to default", func(t *testing.T) {
+		got, err := r.ResolveScope(context.Background(), "t1", "u1", "merchant", false, nil)
+		require.NoError(t, err)
+		require.Equal(t, "owner", got)
+	})
+
+	for _, tc := range []struct {
 		name          string
 		explicitScope string
 		want          string
 		wantErr       bool
 	}{
-		{
-			name:          "empty string means no scope",
-			explicitScope: "",
-			want:          "",
-		},
-		{
-			name:          "unrecognised scope errors",
-			explicitScope: "nope",
-			wantErr:       true,
-		},
-		{
-			name:          "valid scope is returned as-is",
-			explicitScope: "observer",
-			want:          "observer",
-		},
-	}
-
-	for _, tc := range tests {
+		{name: "empty string means no scope", explicitScope: "", want: ""},
+		{name: "unrecognised scope errors", explicitScope: "nope", wantErr: true},
+		{name: "valid scope is returned as-is", explicitScope: "observer", want: "observer"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := service.NewScopeResolver(testScopeResolverCfg, nil, zap.NewNop())
-			got, err := r.ResolveScope(context.Background(), "t1", "u1", "", false, common.Ptr(tc.explicitScope))
+			scope := tc.explicitScope
+			got, err := r.ResolveScope(context.Background(), "t1", "u1", "", false, &scope)
 			if tc.wantErr {
 				require.Error(t, err)
 				return
 			}
-			require.NoError(t, err)
-			require.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestScopeResolver_ResolveScope_Lookup(t *testing.T) {
-	tests := []scopeResolveCase{
-		{
-			name: "thread without explicit scope falls back to system default",
-			role: "merchant",
-			want: "owner",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			defer ctrl.Finish()
-
-			threadRepo := enginemocks.NewMockThreadRepository(ctrl)
-			r := service.NewScopeResolver(testScopeResolverCfg, threadRepo, zap.NewNop())
-			got, err := r.ResolveScope(context.Background(), "t1", "u1", tc.role, false, nil)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})

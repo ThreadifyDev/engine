@@ -1,10 +1,10 @@
-.PHONY: help install generate-graphql \
+.PHONY: help install generate-graphql sync-cli-skills \
 	build \
 	build-image build-docs \
 	run run-docker \
 	push publish-engine \
 	push-docs \
-	test-engine-integration test-engine-coverage \
+	test-engine-coverage \
 	test-archiver test-archiver-coverage \
 	test-shared test-all \
 	test-coverage-shared \
@@ -51,6 +51,14 @@ generate-graphql: ## Generate GraphQL code from schema
 	cd internal/graphql && $(GO) run github.com/99designs/gqlgen generate
 	@echo "✓ GraphQL code generated"
 
+CLI_SKILLS_DST ?= ../threadify-cli/skills
+
+sync-cli-skills: ## Copy canonical Engine skills (skills/) into ../threadify-cli/skills
+	@test -d "$(CLI_SKILLS_DST)" || (echo "Missing $(CLI_SKILLS_DST)" >&2; exit 1)
+	@find "$(CLI_SKILLS_DST)" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+	@for d in skills/*/; do name=$$(basename "$$d"); cp -R "$$d" "$(CLI_SKILLS_DST)/$$name"; done
+	@echo "✓ Synced canonical Engine skills into $(CLI_SKILLS_DST)"
+
 build: ## Build the combined Threadify binary (engine, broker, persistence)
 	@echo "Building Threadify..."
 	@mkdir -p bin
@@ -61,20 +69,9 @@ run: build ## Build and run the server
 	@lsof -ti:8081 | xargs kill -9 2>/dev/null || true
 	./bin/threadify
 
-test-engine-integration: ## Run engine integration tests
-	@echo "Running engine integration tests..."
-	@cd tests && $(GO) test -v ./engine/... -count=1
-
-.PHONY: test-e2e test-e2e-live check-dashboard
+.PHONY: check-dashboard
 check-dashboard: ## Verify CI-built dashboard assets are staged
 	@python3 scripts/check-dashboard.py
-
-test-e2e: check-dashboard build ## Run compiled-binary E2E with disposable PostgreSQL (Docker required)
-	@cd tests && THREADIFY_LIVE_DIR= THREADIFY_E2E_BINARY="$(CURDIR)/bin/threadify" $(GO) test -v ./e2e/... -count=1 -timeout=5m
-
-test-e2e-live: ## Run E2E against the explicit local config directory in THREADIFY_LIVE_DIR
-	@test -n "$$THREADIFY_LIVE_DIR" || (echo "Set THREADIFY_LIVE_DIR to the local instance's config directory"; exit 1)
-	@cd tests && $(GO) test -v ./e2e/... -count=1 -timeout=5m
 
 test-engine: ## Run all engine tests (unit)
 	@echo "Running engine unit tests..."
@@ -89,8 +86,7 @@ test-shared: ## Run shared module tests
 	@cd shared && $(GO) test ./...
 
 test-all: ## Run all tests (engine + archiver + shared)
-	$(MAKE) test-e2e
-	$(MAKE) test-engine-integration
+	$(MAKE) test-engine
 	$(MAKE) test-archiver
 	$(MAKE) test-shared
 

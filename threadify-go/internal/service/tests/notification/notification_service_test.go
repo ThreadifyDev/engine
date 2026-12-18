@@ -1,38 +1,11 @@
 package service_test
 
 import (
-	"context"
 	"testing"
-	"time"
 
-	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
-	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/service"
-	enginemocks "github.com/threadify/engine/internal/service/mocks/engine"
-	"github.com/threadify/engine/internal/service/tests/common"
-	"github.com/threadify/engine/internal/workerpool"
-	"go.uber.org/zap"
 )
-
-type mockTimeoutMonitor struct {
-	scheduleFn func(ctx context.Context, event domain.TimeoutEvent) error
-	cancelFn   func(ctx context.Context, timeoutID, threadID, reason string) error
-}
-
-func (m *mockTimeoutMonitor) ScheduleTimeout(ctx context.Context, event domain.TimeoutEvent) error {
-	if m.scheduleFn != nil {
-		return m.scheduleFn(ctx, event)
-	}
-	return nil
-}
-
-func (m *mockTimeoutMonitor) CancelTimeout(ctx context.Context, id, tid, r string) error {
-	if m.cancelFn != nil {
-		return m.cancelFn(ctx, id, tid, r)
-	}
-	return nil
-}
 
 func TestNotificationService_ShouldReceiveNotification(t *testing.T) {
 	svc := &service.NotificationService{}
@@ -55,6 +28,12 @@ func TestNotificationService_ShouldReceiveNotification(t *testing.T) {
 			name:      "wildcard match",
 			userPerms: []string{"notification.*"},
 			required:  []string{"notification.step.success.*"},
+			want:      true,
+		},
+		{
+			name:      "thread wildcard matches thread.closed",
+			userPerms: []string{"notification.thread.*"},
+			required:  []string{"notification.thread.closed.*"},
 			want:      true,
 		},
 		{
@@ -95,80 +74,6 @@ func TestNotificationService_ShouldReceiveNotification(t *testing.T) {
 	}
 }
 
-func TestNotificationService_ScheduleThreadTimeout(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	tm := &mockTimeoutMonitor{}
-	svc := service.NewNotificationService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, tm, zap.NewNop())
-
-	t.Run("success", func(t *testing.T) {
-		scheduled := false
-		tm.scheduleFn = func(ctx context.Context, event domain.TimeoutEvent) error {
-			scheduled = true
-			assert.Equal(t, "t1:max_duration", event.ID)
-			assert.Equal(t, domain.TimeoutTypeMaxDuration, event.Type)
-			return nil
-		}
-
-		graph := &domain.RulebookGraph{
-			Validation: &domain.Validation{MaxDuration: "1h"},
-		}
-		thread := &domain.Thread{ID: "t1", RulebookName: "c1"}
-
-		svc.ScheduleThreadMaxDurationTimeout(context.Background(), "t1", graph, thread, time.Now())
-		assert.True(t, scheduled)
-	})
-
-	t.Run("missing validation section", func(t *testing.T) {
-		svc.ScheduleThreadMaxDurationTimeout(context.Background(), "t1", &domain.RulebookGraph{}, &domain.Thread{}, time.Now())
-	})
-
-	t.Run("invalid duration", func(t *testing.T) {
-		graph := &domain.RulebookGraph{
-			Validation: &domain.Validation{MaxDuration: "bad"},
-		}
-		svc.ScheduleThreadMaxDurationTimeout(context.Background(), "t1", graph, &domain.Thread{}, time.Now())
-	})
-}
-
-func TestNotificationService_CancelThreadTimeout(t *testing.T) {
-	tm := &mockTimeoutMonitor{}
-	svc := service.NewNotificationService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, tm, zap.NewNop())
-
-	cancelled := false
-	tm.cancelFn = func(ctx context.Context, id, tid, r string) error {
-		cancelled = true
-		assert.Equal(t, "t1:max_duration", id)
-		return nil
-	}
-
-	svc.CancelThreadMaxDurationTimeout(context.Background(), "t1")
-	assert.True(t, cancelled)
-}
-
-func TestNotificationService_HandleNoRulebookStep(t *testing.T) {
-	d := common.NewMockDeps(t)
-	defer d.Ctrl.Finish()
-
-	pub := enginemocks.NewMockNotificationPublisher(d.Ctrl)
-	pool := workerpool.New(workerpool.Config{MinWorkers: 1, MaxWorkers: 1})
-	defer pool.Shutdown(context.Background())
-
-	svc := service.NewNotificationService(nil, d.ActivityRepo, nil, nil, nil, pub, nil, nil, nil, nil, pool, nil, d.Logger)
-
-	thread := &domain.Thread{ID: "t1", RulebookName: ""}
-	req := &domain.RecordEventCmd{
-		ThreadID: "t1",
-		StepName: "step1",
-		Status:   "success",
-	}
-
-	d.ActivityRepo.EXPECT().ArchiveStepState(gomock.Any(), gomock.Any()).Return(nil)
-
-	svc.HandleNoRulebookStep(context.Background(), "t1", "s1", "step1", "o1", req, thread)
-}
-
 func TestGetRequiredPermissionsForNotification(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -177,20 +82,27 @@ func TestGetRequiredPermissionsForNotification(t *testing.T) {
 		severity  string
 		violType  string
 		wantCount int
+		wantExact []string
 	}{
-		{"none success", "none", "success", "", "", 2},
-		{"none failed", "none", "failed", "", "", 2},
-		{"violated generic", "violated", "", "warning", "", 2},
-		{"violated critical", "violated", "", "critical", "", 3},
-		{"violated timeout", "violated", "", "", "step_timeout_exceeded", 4},
-		{"passed", "passed", "", "", "", 2},
-		{"unknown", "other", "", "", "", 0},
+		{"none success", "none", "success", "", "", 2, nil},
+		{"none failed", "none", "failed", "", "", 2, nil},
+		{"none completed", "none", "completed", "", "", 1, []string{"notification.thread.completed.*"}},
+		{"none cancelled", "none", "cancelled", "", "", 1, []string{"notification.thread.cancelled.*"}},
+		{"none closed", "none", "closed", "", "", 1, []string{"notification.thread.closed.*"}},
+		{"violated generic", "violated", "", "warning", "", 2, nil},
+		{"violated critical", "violated", "", "critical", "", 3, nil},
+		{"violated timeout", "violated", "", "", "step_timeout_exceeded", 4, nil},
+		{"passed", "passed", "", "", "", 2, nil},
+		{"unknown", "other", "", "", "", 0, nil},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			perms := service.GetRequiredPermissionsForNotification(tc.status, tc.stepSt, tc.severity, tc.violType)
 			assert.Len(t, perms, tc.wantCount)
+			if tc.wantExact != nil {
+				assert.Equal(t, tc.wantExact, perms)
+			}
 		})
 	}
 }

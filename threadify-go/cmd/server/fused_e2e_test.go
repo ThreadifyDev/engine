@@ -1,4 +1,4 @@
-package e2e
+package main
 
 import (
 	"bytes"
@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -30,14 +31,14 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/pkg/ledger"
-	"github.com/threadify/engine/tests/internal/testenv"
 )
 
 func TestFusedIntegrationEndToEnd(t *testing.T) {
 	engineBin := os.Getenv("THREADIFY_E2E_BINARY")
 	cliBin := os.Getenv("THREADIFY_E2E_CLI_BINARY")
-	if engineBin == "" || cliBin == "" {
-		t.Skip("set THREADIFY_E2E_BINARY and THREADIFY_E2E_CLI_BINARY to run the Fused integration E2E test")
+	pgBaseURL := firstNonEmptyEnv("THREADIFY_E2E_POSTGRES_URL", "THREADIFY_TEST_DATABASE_URL", "THREADIFY_SMOKE_POSTGRES_URL")
+	if engineBin == "" || cliBin == "" || pgBaseURL == "" {
+		t.Skip("set THREADIFY_E2E_BINARY, THREADIFY_E2E_CLI_BINARY, and THREADIFY_E2E_POSTGRES_URL to run the Fused integration E2E test")
 	}
 	var err error
 	engineBin, err = filepath.Abs(engineBin)
@@ -299,16 +300,10 @@ func TestFusedIntegrationEndToEnd(t *testing.T) {
 	}))
 	defer mockFused.Close()
 
-	// 2. Boot disposable PostgreSQL 16 + compiled Threadify Engine binary.
+	// 2. Create disposable PostgreSQL database + boot compiled Threadify Engine binary.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	pg, err := testenv.StartPostgresContainer(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		cctx, ccancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer ccancel()
-		_ = pg.Terminate(cctx)
-	})
+	pgConnStr := createDisposableFusedDB(t, ctx, pgBaseURL)
 
 	dir := t.TempDir()
 	companyID := "8bf9099d-2ff9-4d88-a2eb-acb114679909"
@@ -328,7 +323,7 @@ func TestFusedIntegrationEndToEnd(t *testing.T) {
 		"registry.company_id":              companyID,
 		"server.host":                      "127.0.0.1",
 		"server.port":                      httpPort,
-		"postgres.url":                     pg.ConnectionString,
+		"postgres.url":                     pgConnStr,
 		"runtime_mode":                     "combined",
 		"nats.mode":                        "embedded",
 		"nats.store_dir":                   filepath.Join(dir, "jetstream"),
@@ -379,7 +374,7 @@ func TestFusedIntegrationEndToEnd(t *testing.T) {
 		return resp.StatusCode == 200 && h["nats"] == "ok" && h["persistence"] == "ok"
 	}, 30*time.Second, 100*time.Millisecond, "engine did not become healthy")
 
-	pool, err := pgxpool.New(ctx, pg.ConnectionString)
+	pool, err := pgxpool.New(ctx, pgConnStr)
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -835,4 +830,57 @@ export default job("resolve_dispute", {
 	var seal ledger.Seal
 	require.NoError(t, json.Unmarshal(sealBytes, &seal))
 	require.NoError(t, ledger.VerifySeal(&activePub, &seal))
+}
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func createDisposableFusedDB(t *testing.T, ctx context.Context, baseURL string) string {
+	t.Helper()
+	parsed, err := url.Parse(baseURL)
+	require.NoError(t, err)
+	adminURL := *parsed
+	adminURL.Path = "/postgres"
+
+	adminPool, err := pgxpool.New(ctx, adminURL.String())
+	require.NoError(t, err)
+	defer adminPool.Close()
+
+	dbName := fmt.Sprintf("threadify_fused_e2e_%d", time.Now().UnixNano())
+	_, err = adminPool.Exec(ctx, "CREATE DATABASE "+dbName)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer ccancel()
+		p, pErr := pgxpool.New(cctx, adminURL.String())
+		if pErr != nil {
+			return
+		}
+		defer p.Close()
+		_, _ = p.Exec(cctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid <> pg_backend_pid()", dbName)
+		_, _ = p.Exec(cctx, "DROP DATABASE IF EXISTS "+dbName)
+	})
+
+	targetURL := *parsed
+	targetURL.Path = "/" + dbName
+	return targetURL.String()
+}
+
+func assertEventuallyBool(waitFor, tick time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(waitFor)
+	for {
+		if cond() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(tick)
+	}
 }

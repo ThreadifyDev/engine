@@ -12,16 +12,6 @@ echo "Checking threadify-go/shared" >&2
 echo "Checking threadify-go" >&2
 golangci-lint run ./...
 
-echo "Checking threadify-go/tests" >&2
-(cd tests && golangci-lint run ./...)
-
-# The standalone integration tests have their own module.
-echo "Checking threadify-go/tests dependencies" >&2
-if ! go -C tests mod tidy -diff; then
-    echo "Check the error above. To update the test module, run 'go -C threadify-go/tests mod tidy' from the repository root." >&2
-    exit 1
-fi
-
 # Sibling modules are checked when present beside the target threadify-go directory.
 if [ -f ../threadify-agent/native/.golangci.yml ]; then
     if [ -f ../threadify-agent/.harnest/sdk/go/go.mod ] && [ -f ../threadify-agent/native/guidance.json.gz ]; then

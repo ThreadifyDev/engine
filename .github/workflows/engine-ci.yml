@@ -28,8 +28,8 @@ permissions:
 
 env:
   CGO_ENABLED: '0'
-  GOMAXPROCS: '2'
-  GOFLAGS: '-p=2 -trimpath'
+  GOMAXPROCS: '4'
+  GOFLAGS: '-p=4 -trimpath'
 
 jobs:
   dashboard:
@@ -94,7 +94,6 @@ jobs:
           cache-dependency-path: |
             threadify-go/go.sum
             threadify-go/shared/go.sum
-            threadify-go/tests/go.sum
       - uses: ./.github/actions/setup-private-core
         if: env.CAN_LINT == 'true'
         with:
@@ -110,12 +109,9 @@ jobs:
         run: |
           golangci-lint config verify --config threadify-go/shared/.golangci.yml
           golangci-lint config verify --config threadify-go/.golangci.yml
-          golangci-lint config verify --config threadify-go/tests/.golangci.yml
           golangci-lint config verify --config threadify-agent/native/.golangci.yml
           golangci-lint config verify --config examples/order-fulfillment-jobs/.golangci.yml
           scripts/lint-engine.sh threadify-go
-          # The standalone complexity scan can run before the agent archives exist.
-          go test -C threadify-go/tests ./internal/enginetest/complexity_test.go -count=1
           go test -C examples/order-fulfillment-jobs ./... -count=1
       - name: Find a matching successful Engine workflow on main
         id: previous
@@ -185,16 +181,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
+        if: matrix.target == 'linux-amd64'
         with:
           repository: Usefused/harnest
-          ref: f2194b12cea3e185dbdd7aeee93b77a2ce6c33b2 # v0.3.1
+          ref: a4bd989718452e149fcf723b84e1526380e9cfa8 # v0.5.0
           path: .agent-compiler
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           # Compile bundled agents with the certificate-trust security fix too.
           go-version: '1.27.4'
-          cache-dependency-path: .agent-compiler/go.sum
+          cache-dependency-path: ${{ matrix.target == 'linux-amd64' && '.agent-compiler/go.sum' || 'threadify-agent/native/go.sum' }}
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -206,6 +203,7 @@ jobs:
             threadify-agent/harnest-runtime.lock
             threadify-agent/runtime/vendor/*.whl
       - name: Build pinned agent compiler
+        if: matrix.target == 'linux-amd64'
         run: |
           cp threadify-agent/runtime/vendor/*.whl .agent-compiler/internal/runtimewheel/assets/
           python .agent-compiler/scripts/prepare_uv_assets.py --target '${{ matrix.target }}'
@@ -220,23 +218,24 @@ jobs:
           (cd .agent-compiler && go build -tags harnest_release -ldflags="-X main.version=$compiler_version" -o "$RUNNER_TEMP/agent-tools/$executable" ./cmd/harnest)
           echo "$RUNNER_TEMP/agent-tools" >> "$GITHUB_PATH"
       - uses: golangci/golangci-lint-action@v9
+        if: matrix.target == 'linux-amd64'
         with:
           version: v2.13.2
           install-only: true
           skip-cache: true
       - name: Test agent with the pinned runtime
+        if: matrix.target == 'linux-amd64'
         run: |
           harnest env sync threadify-agent --profile development --frozen
           python_bin=threadify-agent/.harnest/environments/eval/bin/python
-          if [[ "$RUNNER_OS" == Windows ]]; then python_bin=threadify-agent/.harnest/environments/eval/Scripts/python.exe; fi
           "$python_bin" threadify-agent/runtime/build.py --tools-only
           (cd threadify-agent/native && golangci-lint run ./...)
-          go test -C threadify-agent/native ./... -count=1
           harnest test threadify-agent --smoke
       - name: Build portable runtime and compiled agent
         run: |
           python threadify-agent/runtime/test_prune.py
           python threadify-agent/runtime/build.py --output agent-output
+          go test -C threadify-agent/native ./... -count=1
       - uses: actions/upload-artifact@v7
         with:
           name: agent-runtime-${{ matrix.target }}
@@ -287,10 +286,6 @@ jobs:
       - uses: ./.github/actions/setup-private-core
         with:
           deploy-key: ${{ secrets.FUSED_OPEN_CORE_DEPLOY_KEY }}
-      # enginehelper imports the Engine, which embeds the staged agent and manifest.
-      - name: Test integration helpers
-        working-directory: threadify-go/tests
-        run: go test ./internal/... -count=1
       - name: Test shared module
         env:
           THREADIFY_AUTH_TEST_DATABASE_URL: postgres://threadify_auth_test:threadify_auth_test@127.0.0.1:5432/threadify_auth_test?sslmode=disable
@@ -305,6 +300,7 @@ jobs:
       - name: Test engine and managed persistence
         env:
           THREADIFY_TEST_AGENT_ARCHIVE: ${{ github.workspace }}/threadify-go/agent-release/runtime-linux-amd64.tar.gz
+          THREADIFY_AUTH_TEST_DATABASE_URL: postgres://threadify_auth_test:threadify_auth_test@127.0.0.1:5432/threadify_auth_test?sslmode=disable
         run: go test ./...
       - uses: docker/setup-buildx-action@v4
       - name: Check release configuration
@@ -319,7 +315,7 @@ jobs:
           version: v2.18.0
           workdir: threadify-go
           # Snapshot creates only local images; no GitHub release or registry push.
-          args: release --snapshot --clean --parallelism 1
+          args: release --snapshot --clean --parallelism 2
         env:
           GORELEASER_CURRENT_TAG: v0.0.0
           GORELEASER_PREVIOUS_TAG: v0.0.0
@@ -356,31 +352,13 @@ jobs:
         working-directory: threadify-cli
         run: go build -o "$RUNNER_TEMP/threadify-cli" ./cmd/threadify-cli
       - name: Test Fused OAuth and signed webhook delivery
-        working-directory: threadify-go/tests
         env:
-          THREADIFY_LIVE_DIR: ''
           THREADIFY_E2E_BINARY: ${{ github.workspace }}/threadify-go/dist/threadify-engine_linux_amd64_v1/threadify-engine
           THREADIFY_E2E_CLI_BINARY: ${{ runner.temp }}/threadify-cli
+          THREADIFY_E2E_POSTGRES_URL: postgres://threadify_auth_test:threadify_auth_test@127.0.0.1:5432/threadify_auth_test?sslmode=disable
         shell: bash
         run: |
           test -x "$THREADIFY_E2E_BINARY"
           test -x "$THREADIFY_E2E_CLI_BINARY"
-          go test -v ./e2e/... -run '^TestFusedIntegrationEndToEnd$' -count=1 -timeout=5m | tee "$RUNNER_TEMP/fused-e2e.log"
+          go test -v ./cmd/server -run '^TestFusedIntegrationEndToEnd$' -count=1 -timeout=5m | tee "$RUNNER_TEMP/fused-e2e.log"
           grep -q '^--- PASS: TestFusedIntegrationEndToEnd ' "$RUNNER_TEMP/fused-e2e.log"
-      - name: Checkout Node SDK for live parity tests
-        uses: actions/checkout@v7
-        with:
-          repository: ThreadifyDev/node-sdk
-          path: threadify-sdk
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - name: Install Node SDK dependencies
-        working-directory: threadify-sdk
-        run: npm ci
-      - name: Test compiled binary with disposable PostgreSQL
-        working-directory: threadify-go/tests
-        env:
-          THREADIFY_LIVE_DIR: ''
-          THREADIFY_E2E_BINARY: ${{ github.workspace }}/threadify-go/dist/threadify-engine_linux_amd64_v1/threadify-engine
-        run: go test -v ./e2e/... -parallel=3 -count=1 -timeout=5m
