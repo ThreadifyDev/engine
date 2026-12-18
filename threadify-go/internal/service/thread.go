@@ -1274,8 +1274,8 @@ func (s *ThreadService) PrepareRunningDelete(ctx context.Context, threadID, dele
 			Status:           "none",
 			Severity:         "info",
 			Message:          "Thread cancelled: " + reason,
-			Source:           domain.NotificationSourceStep,
-			NotificationType: domain.NotificationTypeStepCancelled,
+			Source:           domain.NotificationSourceThread,
+			NotificationType: domain.NotificationTypeThreadCancelled,
 		},
 	}
 	if s.notificationService != nil {
@@ -1305,8 +1305,8 @@ func (s *ThreadService) PrepareRunningDeletesBatch(ctx context.Context, threadID
 		Status:           "none",
 		Severity:         "info",
 		Message:          "Thread cancelled: " + reason,
-		Source:           domain.NotificationSourceStep,
-		NotificationType: domain.NotificationTypeStepCancelled,
+		Source:           domain.NotificationSourceThread,
+		NotificationType: domain.NotificationTypeThreadCancelled,
 	}
 	var recipientsByThread map[string][]string
 	if s.notificationService != nil {
@@ -1666,14 +1666,6 @@ func (s *ThreadService) notifyEndThreadSubscribers(thread *domain.Thread, thread
 	if s.notificationService == nil {
 		return
 	}
-	notificationSource := domain.NotificationSourceThread
-	notificationType := domain.NotificationType(fmt.Sprintf("thread.%s", status))
-	// Special handling for cancellations: route as step.cancelled for SDK subscriptions
-	if status == domain.ThreadStatusCancelled {
-		notificationSource = domain.NotificationSourceStep
-		notificationType = domain.NotificationTypeStepCancelled
-	}
-
 	s.notificationService.submitNotificationJob(domain.ValidationNotification{
 		ThreadID:         threadID,
 		StepName:         "global",
@@ -1684,8 +1676,8 @@ func (s *ThreadService) notifyEndThreadSubscribers(thread *domain.Thread, thread
 		Status:           "none",
 		Severity:         "info",
 		Message:          "Thread " + status.String() + ": " + reason,
-		Source:           notificationSource,
-		NotificationType: notificationType,
+		Source:           domain.NotificationSourceThread,
+		NotificationType: domain.NotificationType(fmt.Sprintf("thread.%s", status)),
 	})
 	if thread.RulebookName != "" {
 		cancelCtx, cancelTimer := context.WithTimeout(context.Background(), 5*time.Second)

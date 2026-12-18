@@ -58,3 +58,18 @@ func TestConnectRegistersSessionBeforeInitialSubscription(t *testing.T) {
 	response := h.handleMessage(ActionConnect, msg, raw, session).(*dto.ConnectResponse)
 	require.Equal(t, StatusSuccess, response.Status)
 }
+
+func TestNotificationMatchingDeliversThreadClosedEvents(t *testing.T) {
+	global := buildSubscriptionKey("global", "")
+	router := &NotificationRouter{
+		sessions: map[string]*Session{
+			"exact":    {OwnerID: "owner", Subscriptions: map[string]*ClientSubscription{global: {EventTypes: []string{"thread.closed"}}}},
+			"wildcard": {OwnerID: "owner", Subscriptions: map[string]*ClientSubscription{global: {EventTypes: []string{"thread.*"}}}},
+			"other":    {OwnerID: "owner", Subscriptions: map[string]*ClientSubscription{global: {EventTypes: []string{"thread.completed"}}}},
+		},
+		subscriptionIndex: map[string]map[string][]string{"owner": {
+			global: {"exact", "wildcard", "other"},
+		}},
+	}
+	require.ElementsMatch(t, []string{"exact", "wildcard"}, router.getMatchingSessions("owner", "global", "orders", "thread.closed"))
+}
