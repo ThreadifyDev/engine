@@ -1,6 +1,6 @@
 # Threadify Agent
 
-The workspace assistant uses the pinned Harnest 0.3.1+threadify.1 build in
+The workspace assistant uses the pinned Harnest 0.4.0 release in
 [`runtime/vendor`](runtime/vendor/README.md), managed ADK, and the Engine YAML
 model gateway configuration. The docked sidebar streams responses and executes typed
 `client_tool` requests while users continue working in the page.
@@ -34,7 +34,7 @@ page context, or model messages. The browser does not handle bearer tokens.
 | `list_rulebooks`, `get_rulebook` | Read rulebook source and versions. |
 | `search_threads`, `get_oldest_thread`, `get_thread`, `get_rulebook_violations` | Inspect observed execution and validation failures. |
 | `list_entity_profile_types`, `list_entity_profiles`, `get_entity_profile` | Discover profile types and inspect entities. |
-| `get_developer_reference` | Read current public SDK and CLI guides from fixed official source paths for language-specific code and commands. |
+| `search_docs`, `get_developer_reference` | Search and fetch live Mintlify documentation pages from `docs.threadify.dev` (`llms.txt` + `.md`) and pinned SDK READMEs; fails soft with an unavailable status when offline. |
 | `fetch_url` *(CLI only)* | Perform a read-only local HTTP `GET` from the user's machine for exact `http://`/`https://` URLs sent in the user's own messages (no auth headers, no automatic redirects, 32 KiB body cap). |
 
 Server tools use fixed GraphQL documents or REST paths; they do not expose arbitrary
@@ -45,7 +45,7 @@ drafts into your repository and sync them with the CLI.
 
 ### Process onboarding and rulebook design
 
-The [process-design skill](guidance/skills/process-design/SKILL.md) guides
+The [process-design skill](../threadify-go/skills/process-design/SKILL.md) guides
 conversational process onboarding in chat. Ask the agent to map a business
 process into entity profiles and rulebooks, and use **Attach documents** in any
 chat to include PDF, DOCX, Markdown or plain text files. The agent chooses
@@ -54,15 +54,19 @@ renders compiled rulebook and profile cards inline with `preview_draft`. Uploade
 documents and chat drafts are not persisted on the server; copy or sync approved
 TypeScript files from your repository with the CLI.
 
-The [process-audit skill](guidance/skills/process-audit/SKILL.md) compares one
+The [process-audit skill](../threadify-go/skills/process-audit/SKILL.md) compares one
 process's design documents, code, rulebooks and recorded threads, and reports
 where they disagree with evidence from each side. It is read-only until the user
 chooses a fix. Auditing code needs `threadify agent` in the repository, because
 the browser has no repository tools.
 
-The [job-design skill](guidance/skills/job-design/SKILL.md) designs the work a
+The [job-design skill](../threadify-go/skills/job-design/SKILL.md) designs the work a
 rule triggers: whether it runs in the service or in Threadify, how it stays safe
 to retry, and what happens when it fails.
+
+The [connector-guidance skill](../threadify-go/skills/connector-guidance/SKILL.md)
+covers connecting external systems via Fused, Nango, or direct HTTP — both outbound
+calls from hosted jobs and connector-backed inbound webhooks (`@threadify/webhooks`).
 
 Replies are concise by default. **Detailed replies** in the composer opts into
 longer explanations and is remembered in this browser. Markdown tables render
@@ -197,7 +201,7 @@ export LITELLM_MODEL=ollama_chat/qwen3.5:cloud
 export OLLAMA_API_BASE=http://127.0.0.1:11434
 export THREADIFY_ENGINE_URL=http://127.0.0.1:8081
 export THREADIFY_AUTH_MODE=engine
-export THREADIFY_GRAPHQL_URL=http://127.0.0.1:8081/graphql
+export THREADIFY_MCP_URL=http://127.0.0.1:8081/mcp
 ```
 
 Existing `.env` configuration can supply these values. Do not place secrets in
@@ -209,7 +213,7 @@ For deployments using externally issued JWTs, explicitly set
 `THREADIFY_JWKS_AUDIENCE`, and `THREADIFY_JWKS_ISSUER`. Browser sessions require
 `engine` mode; there is no fallback from failed Engine verification to JWKS.
 
-Use Go 1.25 or later and the Harnest 0.3.1+threadify.1 CLI built with the
+Use Go 1.25 or later and the Harnest 0.4.0 CLI built with the
 [pinned wheel](runtime/vendor/README.md). Run from the repository root.
 Harnest restarted versioning at 0.3.1 after 2.9.0. Install the matching CLI
 and runtime together. On Windows, use `Scripts/python.exe` in place of `bin/python`.
@@ -241,14 +245,14 @@ caller credentials, private sessions, skills and 14 client tools. Rerun
 `bin/threadify-tools.exe` on each platform. The suffix lets the same config
 work on Windows. Each build uses the target's native executable format.
 
-The build validates [skills](guidance/skills/) with Harnest and embeds them,
+The build validates [skills](../threadify-go/skills/) with Harnest and embeds them,
 their references and the [root instructions](guidance/instructions.md) in the
 Go executable. Harnest requires a nonempty project `instructions.md` even with
 an explicit instruction. Keep that file as a placeholder. The runtime reads
 each selected skill in memory. Anyone with the binary can recover the text.
 
 `harnest test --smoke` runs the unit and authentication smoke suites against
-the compiled application. Harnest 0.3.1 exposes the Python browser tools and
+the compiled application. Harnest 0.4.0 exposes the Python browser tools and
 compiled Go tools together through the `tools` fixture. The release CLI reuses
 the environments prepared by the frozen syncs above. Offline evaluations
 belong in [tests/evals](tests/evals/).
@@ -345,5 +349,5 @@ The draft was left unsaved.
 
 The client-tool-to-server-query regression was also verified live: navigate to a
 thread, read page context, then fetch and summarize its authenticated thread data.
-Current builds pin Harnest 0.3.1+threadify.1 and Threadify SDK 0.7.0. Use the development
+Current builds pin Harnest 0.4.0 and Threadify SDK 0.8.0. Use the development
 environment and test commands above to exercise these versions together.

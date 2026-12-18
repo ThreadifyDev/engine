@@ -41,7 +41,7 @@ class HarnestHost:
         return {
             "authorization": credential.reveal(),
             "engine": os.getenv("THREADIFY_ENGINE_URL"),
-            "graphql": os.getenv("THREADIFY_GRAPHQL_URL"),
-            "timeout": os.getenv("THREADIFY_GRAPHQL_TIMEOUT_SECONDS"),
-            "maxBytes": os.getenv("THREADIFY_GRAPHQL_MAX_RESPONSE_BYTES"),
+            "mcp": os.getenv("THREADIFY_MCP_URL"),
+            "timeout": os.getenv("THREADIFY_MCP_TIMEOUT_SECONDS") or os.getenv("THREADIFY_GRAPHQL_TIMEOUT_SECONDS"),
+            "maxBytes": os.getenv("THREADIFY_MCP_MAX_RESPONSE_BYTES") or os.getenv("THREADIFY_GRAPHQL_MAX_RESPONSE_BYTES"),
         }

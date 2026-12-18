@@ -15,9 +15,9 @@ def test_all_queries_are_read_only_and_forward_the_request_credential(tools, cal
     for name, arguments in actions.items():
         assert asyncio.run(tools[name](**arguments)) == {"data": {}}, name
     assert len(caller.calls) == len(actions)
-    for request in caller.calls:
+    for request, name in zip(caller.calls, actions):
         assert request.headers["Authorization"] == "Bearer same-request-token"
-        assert request.path == "/graphql"
-        query = request.body["query"]
-        assert len(query) < 20_000
-    assert caller.calls[3].body["variables"] == {"rulebookVersion": 0, "limit": 50, "offset": 0}
+        assert request.path == "/mcp"
+        assert request.body["method"] == "tools/call"
+        assert request.body["params"]["name"] == name
+    assert caller.calls[3].body["params"]["arguments"] == {"rulebookVersion": 0, "limit": 50, "offset": 0}

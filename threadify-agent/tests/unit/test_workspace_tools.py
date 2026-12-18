@@ -31,31 +31,37 @@ def test_rulebook_reads_reject_path_injection_and_invalid_versions(tools):
 
 
 def test_json_schema_results_survive_harnest_media_inspection(tools, caller):
+    import json
     from harnest.transient_media import transient_media_placeholders
+
+    def mcp_ok(data):
+        return 200, {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"content": [{"type": "text", "text": json.dumps(data)}]},
+        }
 
     payload = {"data": {"rulebooks": [
         {"schema": {"type": ["object", "null"]}},
         {"schema": {"properties": {"type": {"type": "string"}}}},
     ]}}
-    caller.respond = lambda req: (200, payload)
+    caller.respond = lambda req: mcp_ok(payload)
     result = asyncio.run(tools["list_rulebooks"]())
     assert result == payload
     assert not transient_media_placeholders(result)
     ordinary = {"data": {"type": "workflow", "items": []}}
-    caller.respond = lambda req: (200, ordinary)
+    caller.respond = lambda req: mcp_ok(ordinary)
     assert asyncio.run(tools["list_rulebooks"]()) == ordinary
 
 
-def test_rulebook_reads_use_the_shared_graphql_queries(tools, caller):
+def test_rulebook_reads_use_the_shared_mcp_tools(tools, caller):
     asyncio.run(tools["get_rulebook"](id="11111111-1111-4111-8111-111111111111", version=2))
     asyncio.run(tools["get_rulebook"](id="11111111-1111-4111-8111-111111111111"))
     asyncio.run(tools["list_rulebooks"](search="  refunds ", limit=500, offset=-3))
     asyncio.run(tools["list_rulebooks"]())
 
-    calls = [(r.body["query"], r.body["variables"]) for r in caller.calls]
-    assert "rulebook(id: $id, version: $version)" in calls[0][0]
-    assert calls[0][1] == {"id": "11111111-1111-4111-8111-111111111111", "version": 2}
-    assert calls[1][1] == {"id": "11111111-1111-4111-8111-111111111111"}
-    assert "rulebooks(search: $search" in calls[2][0]
-    assert calls[2][1] == {"search": "refunds", "limit": 100, "offset": 0}
-    assert calls[3][1] == {"limit": 20, "offset": 0}
+    calls = [(r.body["params"]["name"], r.body["params"]["arguments"]) for r in caller.calls]
+    assert calls[0] == ("get_rulebook", {"id": "11111111-1111-4111-8111-111111111111", "version": 2})
+    assert calls[1] == ("get_rulebook", {"id": "11111111-1111-4111-8111-111111111111"})
+    assert calls[2] == ("list_rulebooks", {"search": "refunds", "limit": 100, "offset": 0})
+    assert calls[3] == ("list_rulebooks", {"limit": 20, "offset": 0})

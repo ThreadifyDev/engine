@@ -6,7 +6,7 @@ from harnest import lifecycle
 from harnest.lib.native import hook
 from harnest.skills import (
     SkillDescriptor, SkillDocument, SkillNotFoundError, SkillPage, SkillResource,
-    SkillSource, SkillValidationError, _rank_skill_descriptors,
+    SkillSource, SkillValidationError, rank_skill_descriptors,
 )
 
 
@@ -19,8 +19,8 @@ class EmbeddedSkills(SkillSource):
         if cursor is not None and not cursor.isdecimal():
             raise SkillValidationError("Invalid skill cursor")
         start = int(cursor or 0)
-        # Match the pinned runtime's filesystem search, including typo ranking.
-        items = _rank_skill_descriptors(self._items, query) if query else self._items
+        # Match Harnest's built-in filesystem search, including typo ranking.
+        items = rank_skill_descriptors(self._items, query) if query else self._items
         end = start + limit
         return SkillPage(items[start:end], str(end) if end < len(items) else None)
 

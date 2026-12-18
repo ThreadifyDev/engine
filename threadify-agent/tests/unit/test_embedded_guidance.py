@@ -15,14 +15,24 @@ def invocation(application):
         user_id="user", session_id="session", metadata={}, resources={}, skill_registry=application.skill_registry))
 
 
+def _find_canonical_skills(source: Path) -> Path:
+    for base in (source.parent, Path.cwd(), Path.cwd().parent):
+        candidate = base / "threadify-go" / "skills"
+        if candidate.is_dir():
+            return candidate
+    raise FileNotFoundError(f"canonical threadify-go/skills directory not found from {source} or {Path.cwd()}")
+
+
 def test_embedded_guidance_matches_authoring_files(application):
     source = Path(__file__).resolve().parents[2]
     guidance_source = source / "guidance"
     expected = (guidance_source / "instructions.md").read_text(encoding="utf-8").strip()
     assert application.target.instruction == expected
     assert (source / "instructions.md").read_text(encoding="utf-8").strip() != expected
-    skills = guidance_source / "skills"
-    authored = FilesystemSkillSource(sorted(path for path in skills.iterdir() if path.is_dir()))
+    skills = _find_canonical_skills(source)
+    authored = FilesystemSkillSource(
+        sorted(path for path in skills.iterdir() if path.is_dir() and not path.name.startswith((".", "_")))
+    )
 
     async def compare():
         with invocation(application):
@@ -63,7 +73,7 @@ def test_search_pagination_and_resource_isolation(application):
             with pytest.raises(SkillNotFoundError):
                 await context.skills.load("sdk-guidance", version="wrong")
             for path in ("../instructions.md", "/etc/passwd", "references/../../sdk-guidance/SKILL.md",
-                         "references/python.md", "references\\wait-for.md"):
+                         "references/record-steps.md", "references\\wait-for.md"):
                 with pytest.raises(SkillNotFoundError):
                     await context.skills.load_resource("rulebook-design", path)
 

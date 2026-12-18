@@ -50,9 +50,18 @@ REQUIRED_AGENT_FILES = {INSTRUCTION_FILE, "harnest-manifest.json", "launch.py", 
                         *(f"source/tools/{tool}.unit" for tool in SERVER_TOOLS)}
 PYTHON_BINDINGS = _discover_python_bindings(AGENT_ROOT)
 RELEASE_WORKFLOW = ".github/workflows/engine-release.yml"
-# Include the compiler revision, tool versions, smoke tests and packaging steps.
-BUILD_INPUTS = ("threadify-agent", ".gitattributes", ".github/workflows/engine-ci.yml",
-                RELEASE_WORKFLOW, ".github/scripts/stage-engine-agent.py")
+# Include the compiler revision, canonical skills, tool versions, smoke tests and packaging steps.
+# Exclude unit tests and README docs that are never packaged into agent/runtime archives.
+BUILD_INPUTS = (
+    "threadify-agent",
+    ":(exclude)threadify-agent/tests",
+    ":(exclude)threadify-agent/README.md",
+    "threadify-go/skills",
+    ".gitattributes",
+    ".github/workflows/engine-ci.yml",
+    RELEASE_WORKFLOW,
+    ".github/scripts/stage-engine-agent.py",
+)
 
 
 def matching_release(run, repository):

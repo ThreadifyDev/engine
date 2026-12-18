@@ -408,6 +408,7 @@ func childEnvironment(options Options, configPath string, extra map[string]strin
 		"THREADIFY_AUTH_MODE":                                "engine",
 		"THREADIFY_ENGINE_URL":                               strings.TrimRight(options.EngineURL, "/"),
 		"THREADIFY_GRAPHQL_URL":                              strings.TrimRight(options.EngineURL, "/") + "/graphql",
+		"THREADIFY_MCP_URL":                                  strings.TrimRight(options.EngineURL, "/") + "/mcp",
 		"PYTHONDONTWRITEBYTECODE":                            "1",
 		"LITELLM_LOCAL_MODEL_COST_MAP":                       "True",
 		"OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": "NO_CONTENT",

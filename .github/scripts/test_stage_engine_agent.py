@@ -47,6 +47,10 @@ class ReleaseSourceTests(unittest.TestCase):
     def test_engine_changes_reuse_but_agent_or_build_changes_rebuild(self):
         self.commit("threadify-go/server.go")
         self.assertTrue(module.matching_release(self.run, self.repo))
+        self.commit("threadify-agent/tests/unit/test_agent.py")
+        self.assertTrue(module.matching_release(self.run, self.repo))
+        self.commit("threadify-agent/README.md")
+        self.assertTrue(module.matching_release(self.run, self.repo))
         for path in ("threadify-agent/runtime/vendor/harnest.whl", "threadify-agent/harnest-runtime.lock",
                      "threadify-agent/runtime/smoke.py", ".github/workflows/engine-ci.yml",
                      module.RELEASE_WORKFLOW, ".github/scripts/stage-engine-agent.py"):

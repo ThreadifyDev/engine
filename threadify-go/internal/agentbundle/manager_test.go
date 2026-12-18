@@ -72,6 +72,9 @@ func TestChildEnvironmentUsesEngineAuthority(t *testing.T) {
 	if !strings.Contains(env, "THREADIFY_GRAPHQL_URL=http://127.0.0.1:1234/graphql") {
 		t.Fatal("missing local GraphQL URL")
 	}
+	if !strings.Contains(env, "THREADIFY_MCP_URL=http://127.0.0.1:1234/mcp") {
+		t.Fatal("missing local MCP URL")
+	}
 }
 
 func TestPrepareGatewayConfigWritesMTLSAndIsolatesSecrets(t *testing.T) {

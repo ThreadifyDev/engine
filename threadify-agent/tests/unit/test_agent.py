@@ -13,6 +13,7 @@ def test_compiled_agent_has_threadify_tool(agent, tools):
         "get_entity_profile",
         "get_rulebook_violations",
         "get_developer_reference",
+        "search_docs",
         "list_rulebooks",
         "get_rulebook",
         "list_entity_profile_types",
@@ -68,14 +69,22 @@ def test_threadify_tools_match_mcp_argument_names(agent, tools):
     } == expected
 
 
-def test_oldest_thread_uses_bounded_count_then_exact_offset(tools, caller):
-    def page(request):
-        thread = "oldest" if request.body["variables"]["offset"] == 2 else "newest"
-        return 200, {"data": {"threads": {"threads": [{"id": thread}], "totalCount": 3}}}
+def test_oldest_thread_calls_mcp_tool_with_filters(tools, caller):
+    import json
 
-    caller.respond = page
+    def respond_mcp(request):
+        assert request.path == "/mcp"
+        assert request.body["method"] == "tools/call"
+        assert request.body["params"]["name"] == "get_oldest_thread"
+        assert request.body["params"]["arguments"] == {"status": "COMPLETED"}
+        payload = {"data": {"threads": {"threads": [{"id": "oldest"}], "totalCount": 3}}}
+        return 200, {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"content": [{"type": "text", "text": json.dumps(payload)}]},
+        }
+
+    caller.respond = respond_mcp
     result = asyncio.run(tools["get_oldest_thread"](status="COMPLETED"))
-    calls = [r.body["variables"] for r in caller.calls]
-    assert [call["offset"] for call in calls] == [0, 2]
-    assert all(call["limit"] == 1 for call in calls)
+    assert len(caller.calls) == 1
     assert result["data"]["threads"]["threads"][0]["id"] == "oldest"

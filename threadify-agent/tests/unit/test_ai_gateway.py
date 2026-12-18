@@ -81,7 +81,7 @@ def test_disabled_missing_and_invalid_yaml_fail_closed(tmp_path, monkeypatch):
     monkeypatch.delenv('THREADIFY_CONFIG_PATH')
     monkeypatch.setenv('LITELLM_MODEL', 'ollama_chat/local-model')
     unconfigured = configured_model()
-    assert unconfigured.model == 'openai/unconfigured'
+    assert getattr(unconfigured, 'placeholder', None) == 'openai/unconfigured'
     with pytest.raises(ValueError, match='THREADIFY_CONFIG_PATH'):
         asyncio.run(stream_model(unconfigured))
 
@@ -174,15 +174,18 @@ def gateway_server(tmp_path):
 
 
 async def stream_model(model):
+    """Build and invoke either a LiteLLMModel or DeferredModel connector."""
     # Model construction uses the same framework scope as agent compilation.
     with framework_scope('adk'):
         adapter = model.build()
+    model_name = getattr(model, 'model', getattr(model, 'placeholder', adapter.model))
+    completion_args = dict(getattr(model, 'completion_args', {}))
     try:
-        result = await adapter.llm_client.acompletion(model=model.model,
+        result = await adapter.llm_client.acompletion(model=model_name,
             messages=[{'role': 'user', 'content': 'Read page context'}],
             tools=[{'type': 'function', 'function': {'name': 'get_page_context',
                 'parameters': {'type': 'object', 'properties': {}}}}],
-            stream=True, **dict(model.completion_args))
+            stream=True, **completion_args)
         return [chunk async for chunk in result]
     finally:
         await adapter.llm_client.aclose()

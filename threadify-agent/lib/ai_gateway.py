@@ -9,7 +9,8 @@ from pathlib import Path
 
 import httpx
 from harnest.lib.native import hook
-from harnest.model import LiteLLMLifecycle, LiteLLMModel
+from harnest.model import DeferredModel, LiteLLMLifecycle, LiteLLMModel
+from harnest.runtime import is_compiling
 from openai import AsyncOpenAI
 
 
@@ -104,27 +105,33 @@ class GatewayLifecycle(LiteLLMLifecycle):
             await context.transport.close()
 
 
-class UnconfiguredGatewayLifecycle(LiteLLMLifecycle):
-    """Allow compile-time and non-inference startup without a gateway while failing closed on calls."""
-
-    def create_transport(self, context):
-        """Reject model invocation when no Engine AI gateway configuration was supplied."""
-        # Raise synchronously so both sync and async completion paths fail closed
-        # before contacting any provider or reading ambient environment credentials.
-        raise ValueError("THREADIFY_CONFIG_PATH must name the Engine configuration YAML")
-
-
-def configured_model() -> LiteLLMModel:
-    """Load the configured gateway model from THREADIFY_CONFIG_PATH, or defer failure until inference when unset."""
+def _require_configured_model() -> LiteLLMModel:
+    """Resolve and validate THREADIFY_CONFIG_PATH eagerly, failing closed if missing."""
     path = os.environ.get("THREADIFY_CONFIG_PATH")
-    # Offline packaging (`harnest compile`) and non-model runtime smoke tests import agent.py
-    # without an Engine YAML; return a fail-closed connector instead of an Ollama fallback.
-    if path is None:
-        return LiteLLMModel(model="openai/unconfigured", api_key="unused",
-                            lifecycle=UnconfiguredGatewayLifecycle())
+    # Reject missing or blank configuration paths before any provider fallback can occur.
+    if path is None or not path.strip():
+        raise ValueError("THREADIFY_CONFIG_PATH must name the Engine configuration YAML")
+    settings = load_gateway(path)
+    return LiteLLMModel(
+        model=f"openai/{settings.model}",
+        api_base=settings.base_url,
+        api_key=settings.api_key or "unused",
+        lifecycle=GatewayLifecycle(settings),
+    )
+
+
+def configured_model() -> LiteLLMModel | DeferredModel:
+    """Load the configured gateway model, or defer resolution when compiling or unset."""
+    path = os.environ.get("THREADIFY_CONFIG_PATH")
+    # Offline packaging (`harnest compile`) and non-inference smoke tests import agent.py
+    # without an Engine YAML; defer fail-closed resolution through Harnest's DeferredModel.
+    if is_compiling() or path is None:
+        return DeferredModel(
+            _require_configured_model,
+            placeholder="openai/unconfigured",
+            lazy=True,
+        )
     # An explicitly set but blank THREADIFY_CONFIG_PATH indicates misconfiguration and fails immediately.
     if not path.strip():
         raise ValueError("THREADIFY_CONFIG_PATH must name the Engine configuration YAML")
-    settings = load_gateway(path)
-    return LiteLLMModel(model=f"openai/{settings.model}", api_base=settings.base_url,
-                        api_key=settings.api_key or "unused", lifecycle=GatewayLifecycle(settings))
+    return _require_configured_model()

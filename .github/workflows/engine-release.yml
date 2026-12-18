@@ -88,8 +88,8 @@ jobs:
       packages: write
     env:
       CGO_ENABLED: '0'
-      GOMAXPROCS: '2'
-      GOFLAGS: '-p=2 -trimpath'
+      GOMAXPROCS: '4'
+      GOFLAGS: '-p=4 -trimpath'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -129,7 +129,7 @@ jobs:
         with:
           version: v2.18.0
           workdir: threadify-go
-          args: release --clean --parallelism 1 --release-notes=${{ runner.temp }}/engine-notes.md
+          args: release --clean --parallelism 2 --release-notes=${{ runner.temp }}/engine-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ needs.tag.outputs.tag }}

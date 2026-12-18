@@ -50,7 +50,7 @@ def stage_source(source):
 
 def archive(source, output):
     """Write portable regular-file archives with stable metadata."""
-    with output.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz:
+    with output.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", compresslevel=5, mtime=0) as gz:
         with tarfile.open(fileobj=gz, mode="w") as tar:
             for path in sorted(source.rglob("*")):
                 if "__pycache__" in path.parts or path.suffix == ".pyc":
@@ -105,7 +105,10 @@ def main():
             home = Path(installed).resolve().parent
             if target != "windows":
                 home = home.parent
-            shutil.copytree(home, runtime / "python", symlinks=False)
+            if target == "windows":
+                shutil.move(str(home), str(runtime / "python"))
+            else:
+                shutil.copytree(home, runtime / "python", symlinks=False)
             executable = "python/python.exe" if target == "windows" else "python/bin/python3.12"
             python = str(runtime / executable)
             lock = (ROOT / "harnest-runtime.lock").read_text()

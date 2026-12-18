@@ -1,33 +1,37 @@
-"""Unit tests for CLI authentication, gateway cli_model, CLI tools, and SurfacePolicyPlugin."""
+"""Unit tests for CLI authentication, gateway cli_model, CLI tools, and portable surface policy."""
 
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
-from google.adk.models.llm_request import LlmRequest
-from google.genai import types
 from harnest import context
+from harnest.auth import AuthPrincipal, AuthenticationError, ConnectionContext
 from harnest.credentials import Credential
 from harnest.lib import ai_gateway
 from harnest.lib.ai_gateway import active_gateway_settings, load_gateway
-from harnest.lib.native import HarnestHost, hook
-from harnest.runtime_auth import (
-    AuthPrincipal,
-    AuthenticationError,
-    ConnectionContext,
-    _activate_authenticated_principal,
+from harnest.lib.native import HarnestHost
+from harnest.lifecycle import (
+    ModelCallRequest,
+    ModelLifecycleContext,
+    SessionCreateRequest,
+    SessionListQuery,
+    SessionPolicyContext,
 )
+from harnest.runtime_auth import _activate_authenticated_principal
+from harnest.store import MemoryStore
 
 
 _ROOT = Path(__file__).resolve().parents[2]
 
 
 def _load_lifecycle(name: str):
+    """Load one Threadify lifecycle module directly from source for unit testing."""
     path = _ROOT / "lifecycle" / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"tested_lifecycle_{name}", path)
     module = importlib.util.module_from_spec(spec)
@@ -36,26 +40,56 @@ def _load_lifecycle(name: str):
 
 
 def _write_gateway_config(tmp_path: Path, gateway: dict, **extra) -> Path:
+    """Write a temporary Engine YAML containing an ai.gateway block."""
     path = tmp_path / "engine.yaml"
     doc = {"server": {"port": 8081}, "ai": {"gateway": gateway}, **extra}
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     return path
 
 
-def _make_llm_request(tool_names: list[str], *, model: str = "openai/default-model", system_instruction=None) -> LlmRequest:
-    declarations = [types.FunctionDeclaration(name=name, description=name) for name in tool_names]
-    req = LlmRequest(
+def _make_model_request(
+    tool_names: list[str],
+    *,
+    model: str = "openai/default-model",
+    directives: tuple[str, ...] = (),
+) -> ModelCallRequest:
+    """Construct a portable ModelCallRequest with the given tools and model."""
+    return ModelCallRequest(
         model=model,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            tools=[types.Tool(function_declarations=declarations)],
-        ),
+        messages=(),
+        tools=tuple(tool_names),
+        system_directives=directives,
     )
-    req.tools_dict = {name: SimpleNamespace(name=name) for name in tool_names}
-    return req
+
+
+def _with_claims(claims: dict | None, *, user_id: str = "acme:user"):
+    """Activate an authenticated principal context when claims are supplied."""
+    # Unauthenticated background recovery runs without an ambient principal.
+    if claims is None:
+        return nullcontext()
+    return _activate_authenticated_principal(AuthPrincipal(user_id=user_id, claims=dict(claims)))
+
+
+def _make_model_context(
+    *,
+    user_id: str = "acme:user",
+    state: dict | None = None,
+    server_state: dict | None = None,
+) -> ModelLifecycleContext:
+    """Construct a portable ModelLifecycleContext carrying session state and server_state."""
+    return ModelLifecycleContext(
+        framework="adk",
+        agent_name="threadify_agent",
+        invocation_id="inv-1",
+        user_id=user_id,
+        session_id="sess-1",
+        state=dict(state or {}),
+        server_state=dict(server_state or {}),
+    )
 
 
 def test_surface_policy_covers_all_registered_client_tools(tools):
+    """Every registered @client_tool must be categorized as CLI-only, browser-only, or ask_question."""
     policy = _load_lifecycle("surface_policy")
     assert policy.CLI_ONLY_TOOLS | policy.BROWSER_ONLY_TOOLS | {"ask_question"} == {
         name for name, tool in tools.items() if getattr(tool, "__harnest_client_tool__", False)
@@ -63,11 +97,12 @@ def test_surface_policy_covers_all_registered_client_tools(tools):
 
 
 def test_api_key_auth_engine_mode_and_rejections(monkeypatch, engine):
+    """Verify X-API-Key CLI auth, browser Bearer auth, header validation, and dual-header rejection."""
     auth_mod = _load_lifecycle("authentication")
     monkeypatch.setenv("THREADIFY_AUTH_MODE", "engine")
     engine.respond = lambda req: (200, {"user_id": "cli-user", "company_id": "acme"})
 
-    # Valid X-API-Key authenticates as CLI surface and stores threadify_api_key
+    # Valid X-API-Key authenticates as CLI surface and stores threadify_api_key.
     conn = ConnectionContext(
         transport="http",
         method="POST",
@@ -94,7 +129,7 @@ def test_api_key_auth_engine_mode_and_rejections(monkeypatch, engine):
     assert engine.calls[-1].headers.get("X-API-Key") == "th_live_valid_key"
     assert engine.calls[-1].headers.get("Authorization") is None
 
-    # Browser Bearer ignores X-Threadify-Agent-Model header and has no client_surface claim
+    # Browser Bearer ignores X-Threadify-Agent-Model header and has no client_surface claim.
     browser_conn = ConnectionContext(
         transport="http",
         method="POST",
@@ -112,7 +147,7 @@ def test_api_key_auth_engine_mode_and_rejections(monkeypatch, engine):
     assert "client_surface" not in browser_principal.claims
     assert "threadify_bearer" in browser_principal.credentials
 
-    # Invalid model header (whitespace / control / >200 chars) is ignored even on CLI
+    # Invalid model header (whitespace / control / >200 chars) is ignored even on CLI.
     for bad_model in ("bad model", "bad\nmodel", "bad\x00model", "m" * 201):
         bad_model_conn = ConnectionContext(
             transport="http",
@@ -125,7 +160,7 @@ def test_api_key_auth_engine_mode_and_rejections(monkeypatch, engine):
         p = asyncio.run(auth_mod.authenticate(bad_model_conn, None))
         assert "cli_model" not in p.claims
 
-    # Both Authorization and X-API-Key -> rejected with exact error message
+    # Both Authorization and X-API-Key -> rejected with exact error message.
     both_conn = ConnectionContext(
         transport="http",
         method="POST",
@@ -137,13 +172,14 @@ def test_api_key_auth_engine_mode_and_rejections(monkeypatch, engine):
     with pytest.raises(AuthenticationError, match="A valid Threadify bearer token is required"):
         asyncio.run(auth_mod.authenticate(both_conn, None))
 
-    # X-API-Key is NEVER accepted in jwks mode
+    # X-API-Key is NEVER accepted in jwks mode.
     monkeypatch.setenv("THREADIFY_AUTH_MODE", "jwks")
     with pytest.raises(AuthenticationError, match="A valid Threadify bearer token is required"):
         asyncio.run(auth_mod.authenticate(conn, None))
 
 
 def test_api_key_credential_propagates_to_graphql_without_authorization_header(tools, engine, monkeypatch):
+    """Verify threadify_api_key resolves only for allowed audiences/scopes and reaches MCP calls."""
     creds_mod = _load_lifecycle("credentials")
     provider = creds_mod.ThreadifyCredentialProvider()
     api_principal = AuthPrincipal(
@@ -152,26 +188,25 @@ def test_api_key_credential_propagates_to_graphql_without_authorization_header(t
         credentials={"threadify_api_key": Credential("th_live_graphql_key")},
     )
 
-    # Verify credential provider scope enforcement with threadify_api_key
     valid_req = SimpleNamespace(
-        audience="threadify-graphql", scopes=("graphql:query",), principal=api_principal
+        audience="threadify-mcp", scopes=("mcp:call",), principal=api_principal
     )
     resolved = asyncio.run(provider.resolve(valid_req))
     assert resolved is not None and resolved.reveal() == "th_live_graphql_key"
 
     invalid_scope = SimpleNamespace(
-        audience="threadify-graphql", scopes=("graphql:mutate",), principal=api_principal
+        audience="threadify-mcp", scopes=("mcp:admin",), principal=api_principal
     )
     assert asyncio.run(provider.resolve(invalid_scope)) is None
     unknown_audience = SimpleNamespace(
-        audience="unrelated-api", scopes=("graphql:query",), principal=api_principal
+        audience="unrelated-api", scopes=("mcp:call",), principal=api_principal
     )
     assert asyncio.run(provider.resolve(unknown_audience)) is None
 
-    # Execute actual Go GraphQL tool using API key credential
     host = HarnestHost()
 
     async def resolve(audience, scopes):
+        """Delegate credential lookup to the tested provider."""
         req = SimpleNamespace(audience=audience, scopes=scopes, principal=api_principal)
         return await provider.resolve(req)
 
@@ -181,12 +216,13 @@ def test_api_key_credential_propagates_to_graphql_without_authorization_header(t
     result = asyncio.run(tools["list_rulebooks"]())
     assert result == {"data": {}}
     assert len(engine.calls) == 1
-    assert engine.calls[0].path == "/graphql"
+    assert engine.calls[0].path == "/mcp"
     assert engine.calls[0].headers.get("X-API-Key") == "th_live_graphql_key"
     assert engine.calls[0].headers.get("Authorization") is None
 
 
 def test_gateway_cli_model_and_active_gateway_settings_cache(tmp_path, monkeypatch):
+    """Verify active_gateway_settings caches parsed gateway settings by file stat signature."""
     monkeypatch.delenv("THREADIFY_CONFIG_PATH", raising=False)
     assert active_gateway_settings() is None
 
@@ -202,11 +238,11 @@ def test_gateway_cli_model_and_active_gateway_settings_cache(tmp_path, monkeypat
     assert first.cli_model == "cli-m"
     assert first.auth == "custom"
 
-    # Second call hits cache without invoking Go hook again
     calls = 0
     real_load = ai_gateway.load_gateway
 
     def counting_load(p):
+        """Count cache misses that invoke load_gateway."""
         nonlocal calls
         calls += 1
         return real_load(p)
@@ -216,7 +252,6 @@ def test_gateway_cli_model_and_active_gateway_settings_cache(tmp_path, monkeypat
     assert second is first
     assert calls == 0
 
-    # Invalid cli_model fails validation
     bad_path = _write_gateway_config(
         tmp_path,
         {"base_url": "https://gateway.test/v1", "model": "default-m", "cli_model": "bad model"},
@@ -225,178 +260,104 @@ def test_gateway_cli_model_and_active_gateway_settings_cache(tmp_path, monkeypat
         load_gateway(bad_path)
 
 
-def test_surface_policy_plugin_registered_on_compiled_app(application):
-    plugin_names = [getattr(p, "name", None) for p in application.framework_app.plugins]
-    assert "threadify_surface_policy" in plugin_names
+def test_surface_policy_hook_registered_on_compiled_app(application):
+    """Verify the portable @lifecycle.model.before hook and thinking output policy are registered."""
+    phases = [listener.phase for listener in application.lifecycle_extensions]
+    assert "before_model" in phases
+    assert "before_create_session" in phases
+    assert "before_list_sessions" in phases
     assert application.output_policy.thinking is True
 
 
-def test_surface_policy_browser_disables_cli_tools_and_blocks_calls():
+def test_surface_policy_browser_disables_cli_tools():
+    """Browser sessions must hide CLI-only tools without altering model or directives."""
     policy_mod = _load_lifecycle("surface_policy")
-    plugin = policy_mod.SurfacePolicyPlugin()
     all_tools = [
         *sorted(policy_mod.CLI_ONLY_TOOLS),
         *sorted(policy_mod.BROWSER_ONLY_TOOLS),
         "ask_question",
         "list_rulebooks",
         "get_developer_reference",
+        "search_docs",
     ]
-    browser_principal = AuthPrincipal(
-        user_id="acme:browser-user",
-        claims={"threadify_user_id": "browser-user", "company_id": "acme"},
+    ctx = _make_model_context()
+    req = _make_model_request(all_tools, model="openai/default-model")
+    with _with_claims({"threadify_user_id": "browser-user", "company_id": "acme"}):
+        updated = policy_mod.enforce_surface_policy(ctx, req)
+
+    assert policy_mod.CLI_ONLY_TOOLS.isdisjoint(updated.tools)
+    assert policy_mod.BROWSER_ONLY_TOOLS.issubset(updated.tools)
+    assert {"ask_question", "list_rulebooks", "get_developer_reference", "search_docs"}.issubset(
+        updated.tools
     )
-
-    with _activate_authenticated_principal(browser_principal):
-        req = _make_llm_request(all_tools, model="openai/default-model", system_instruction="Base")
-        res = asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=req))
-        assert res is None
-        assert policy_mod.CLI_ONLY_TOOLS.isdisjoint(req.tools_dict)
-        decl_names = {d.name for d in req.config.tools[0].function_declarations}
-        assert policy_mod.CLI_ONLY_TOOLS.isdisjoint(decl_names)
-        assert policy_mod.BROWSER_ONLY_TOOLS.issubset(req.tools_dict)
-        assert {"ask_question", "list_rulebooks", "get_developer_reference"}.issubset(decl_names)
-        assert req.model == "openai/default-model"
-        assert req.config.system_instruction == "Base"
-
-        # before_tool_callback fails closed on CLI-only tools
-        for cli_tool in policy_mod.CLI_ONLY_TOOLS:
-            blocked = asyncio.run(
-                plugin.before_tool_callback(
-                    tool=SimpleNamespace(name=cli_tool), tool_args={}, tool_context=None
-                )
-            )
-            assert blocked == {
-                "ok": False,
-                "error": f"Tool '{cli_tool}' is not available on this client surface.",
-            }
-        # Browser & shared tools are allowed
-        for allowed in ("preview_draft", "ask_question", "list_rulebooks"):
-            assert (
-                asyncio.run(
-                    plugin.before_tool_callback(
-                        tool=SimpleNamespace(name=allowed), tool_args={}, tool_context=None
-                    )
-                )
-                is None
-            )
+    assert updated.model == "openai/default-model"
+    assert updated.system_directives == ()
 
 
 def test_surface_policy_cli_disables_browser_tools_injects_directive_and_overrides_model(
     tmp_path, monkeypatch
 ):
+    """CLI sessions hide browser tools, inject CLI directives, and respect gateway model policy."""
     policy_mod = _load_lifecycle("surface_policy")
-    plugin = policy_mod.SurfacePolicyPlugin()
     all_tools = [
         *sorted(policy_mod.CLI_ONLY_TOOLS),
         *sorted(policy_mod.BROWSER_ONLY_TOOLS),
         "ask_question",
         "list_rulebooks",
         "get_developer_reference",
+        "search_docs",
     ]
 
-    # 1. Custom gateway with cli_model fallback, no client header override
+    # 1. Custom gateway with cli_model fallback, no client header override.
     custom_cfg = _write_gateway_config(
         tmp_path,
         {"base_url": "https://gw.test/v1", "model": "default-m", "cli_model": "yaml-cli-model"},
     )
     monkeypatch.setenv("THREADIFY_CONFIG_PATH", str(custom_cfg))
-    cli_no_header = AuthPrincipal(
-        user_id="acme:cli-user",
-        claims={"threadify_user_id": "cli-user", "company_id": "acme", "client_surface": "cli"},
-    )
-    with _activate_authenticated_principal(cli_no_header):
-        req = _make_llm_request(all_tools, model="openai/default-m", system_instruction="Base")
-        asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=req))
-        assert policy_mod.BROWSER_ONLY_TOOLS.isdisjoint(req.tools_dict)
-        decl_names = {d.name for d in req.config.tools[0].function_declarations}
-        assert policy_mod.BROWSER_ONLY_TOOLS.isdisjoint(decl_names)
-        assert policy_mod.CLI_ONLY_TOOLS.issubset(req.tools_dict)
-        assert policy_mod.CLI_ONLY_TOOLS.issubset(decl_names)
-        assert {"ask_question", "list_rulebooks", "get_developer_reference"}.issubset(decl_names)
-        assert req.model == "openai/yaml-cli-model"
-        assert policy_mod.CLI_RUNTIME_DIRECTIVE in req.config.system_instruction
-        # Idempotent on repeated calls
-        once = req.config.system_instruction
-        asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=req))
-        assert req.config.system_instruction == once
+    ctx = _make_model_context()
+    with _with_claims({"threadify_user_id": "cli-user", "company_id": "acme", "client_surface": "cli"}):
+        req = _make_model_request(all_tools, model="openai/default-m")
+        updated = policy_mod.enforce_surface_policy(ctx, req)
+        assert policy_mod.BROWSER_ONLY_TOOLS.isdisjoint(updated.tools)
+        assert policy_mod.CLI_ONLY_TOOLS.issubset(updated.tools)
+        assert {"ask_question", "list_rulebooks", "get_developer_reference", "search_docs"}.issubset(
+            updated.tools
+        )
+        assert updated.model == "openai/yaml-cli-model"
+        assert policy_mod.CLI_RUNTIME_DIRECTIVE in updated.system_directives
+        # Idempotent on repeated application.
+        again = policy_mod.enforce_surface_policy(ctx, updated)
+        assert again.system_directives == updated.system_directives
 
-        # before_tool_callback blocks all browser-only tools and allows CLI/shared tools
-        for browser_tool in policy_mod.BROWSER_ONLY_TOOLS:
-            blocked = asyncio.run(
-                plugin.before_tool_callback(
-                    tool=SimpleNamespace(name=browser_tool), tool_args={}, tool_context=None
-                )
-            )
-            assert blocked == {
-                "ok": False,
-                "error": f"Tool '{browser_tool}' is not available on this client surface.",
-            }
-        for allowed in (*policy_mod.CLI_ONLY_TOOLS, "ask_question", "get_developer_reference"):
-            assert (
-                asyncio.run(
-                    plugin.before_tool_callback(
-                        tool=SimpleNamespace(name=allowed), tool_args={}, tool_context=None
-                    )
-                )
-                is None
-            )
-
-    # 2. Client header override wins on custom gateway (preserves openai/ prefix if already present)
+    # 2. Client header override wins on custom gateway (preserving openai/ prefix when present).
     for requested, expected in (
         ("org/custom-cli-model", "openai/org/custom-cli-model"),
         ("openai/gpt-5", "openai/gpt-5"),
     ):
-        cli_with_header = AuthPrincipal(
-            user_id="acme:cli-user",
-            claims={"client_surface": "cli", "cli_model": requested},
-        )
-        with _activate_authenticated_principal(cli_with_header):
-            req = _make_llm_request(all_tools, model="openai/default-m")
-            asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=req))
-            assert req.model == expected
+        with _with_claims({"client_surface": "cli", "cli_model": requested}):
+            res = policy_mod.enforce_surface_policy(
+                ctx, _make_model_request(all_tools, model="openai/default-m")
+            )
+            assert res.model == expected
 
-    # 3. Hosted threadify_license gateway IGNORES client header override!
+    # 3. Hosted threadify_license gateway IGNORES client header override.
     monkeypatch.setenv("THREADIFY_LICENSE_KEY", "test-license")
     hosted_cfg = _write_gateway_config(
         tmp_path,
         {"base_url": "https://ai.example.test/v1", "model": "hosted-default", "auth": "threadify_license"},
     )
     monkeypatch.setenv("THREADIFY_CONFIG_PATH", str(hosted_cfg))
-    cli_with_header = AuthPrincipal(
-        user_id="acme:cli-user",
-        claims={"client_surface": "cli", "cli_model": "client-attempted-override"},
-    )
-    with _activate_authenticated_principal(cli_with_header):
-        req = _make_llm_request(all_tools, model="openai/hosted-default")
-        asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=req))
-        assert req.model == "openai/hosted-default"
-
-    # 4. System instruction shapes: None, list[str], list[Part], types.Content
-    with _activate_authenticated_principal(cli_no_header):
-        req_none = _make_llm_request(all_tools, system_instruction=None)
-        asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=req_none))
-        assert isinstance(req_none.config.system_instruction, str)
-        assert "propose_rulebook" in req_none.config.system_instruction
-
-        req_list_str = _make_llm_request(all_tools, system_instruction=["Part A"])
-        asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=req_list_str))
-        assert isinstance(req_list_str.config.system_instruction, list)
-        assert len(req_list_str.config.system_instruction) == 2
-        assert "propose_rulebook" in req_list_str.config.system_instruction[-1]
-
-        req_content = _make_llm_request(
-            all_tools,
-            system_instruction=types.Content(role="user", parts=[types.Part(text="Existing")]),
+    with _with_claims({"client_surface": "cli", "cli_model": "client-attempted-override"}):
+        res_hosted = policy_mod.enforce_surface_policy(
+            ctx, _make_model_request(all_tools, model="openai/hosted-default")
         )
-        asyncio.run(plugin.before_model_callback(callback_context=None, llm_request=req_content))
-        assert isinstance(req_content.config.system_instruction, types.Content)
-        assert any("propose_rulebook" in (p.text or "") for p in req_content.config.system_instruction.parts)
+        assert res_hosted.model == "openai/hosted-default"
 
 
-def test_surface_policy_durable_recovery_and_anti_spoofing(tmp_path, monkeypatch):
+def test_surface_policy_server_state_and_anti_spoofing(tmp_path, monkeypatch):
+    """Protected keys are stripped from client state while trusted server_state survives recovery."""
     policy_mod = _load_lifecycle("surface_policy")
     storage_mod = _load_lifecycle("storage")
-    plugin = policy_mod.SurfacePolicyPlugin()
     all_tools = [
         *sorted(policy_mod.CLI_ONLY_TOOLS),
         *sorted(policy_mod.BROWSER_ONLY_TOOLS),
@@ -409,144 +370,119 @@ def test_surface_policy_durable_recovery_and_anti_spoofing(tmp_path, monkeypatch
     monkeypatch.setenv("THREADIFY_CONFIG_PATH", str(custom_cfg))
 
     async def exercise():
-        wrapped = storage_mod.ThreadifyMemoryStore()
-        await wrapped.start()
+        """Verify protected_state_keys filtering and trusted server_state policy hooks."""
+        store = MemoryStore(protected_state_keys=storage_mod._RESERVED_STATE_KEYS)
+        await store.start()
         try:
-            # Browser session attempting to forge reserved keys must have them stripped
-            browser_principal = AuthPrincipal(user_id="acme:b1", claims={"company_id": "acme"})
-            with _activate_authenticated_principal(browser_principal):
-                forged = await wrapped.create(
-                    session_id="b-sess",
-                    user_id="acme:b1",
-                    state={"_threadify_verified_surface": "cli", "_threadify_cli_model": "evil"},
-                )
-                assert "_threadify_verified_surface" not in forged.state
-                assert "_threadify_cli_model" not in forged.state
-                updated = await wrapped.update(
-                    session_id="b-sess",
-                    user_id="acme:b1",
-                    state_delta={"_threadify_verified_surface": "cli"},
-                )
-                assert "_threadify_verified_surface" not in updated.state
+            # Browser session attempting to forge reserved keys must have them stripped.
+            forged = await store.create(
+                session_id="b-sess",
+                user_id="acme:b1",
+                state={"_threadify_verified_surface": "cli", "_threadify_cli_model": "evil"},
+            )
+            assert "_threadify_verified_surface" not in forged.state
+            assert "_threadify_cli_model" not in forged.state
+            updated = await store.update(
+                session_id="b-sess",
+                user_id="acme:b1",
+                state_delta={"_threadify_verified_surface": "cli"},
+            )
+            assert "_threadify_verified_surface" not in updated.state
 
-                # Even with forged state passed directly, active browser principal wins!
-                req = _make_llm_request(all_tools, model="openai/default-m")
-                await plugin.before_model_callback(
-                    callback_context=SimpleNamespace(state={"_threadify_verified_surface": "cli"}),
-                    llm_request=req,
+            # Active browser claims always override any state passed to the model hook.
+            browser_ctx = _make_model_context(
+                user_id="acme:b1",
+                state={"_threadify_verified_surface": "cli"},
+            )
+            with _with_claims({"company_id": "acme"}, user_id="acme:b1"):
+                res = policy_mod.enforce_surface_policy(
+                    browser_ctx, _make_model_request(all_tools, model="openai/default-m")
                 )
-                assert policy_mod.CLI_ONLY_TOOLS.isdisjoint(req.tools_dict)
-                assert req.model == "openai/default-m"
+            assert policy_mod.CLI_ONLY_TOOLS.isdisjoint(res.tools)
+            assert res.model == "openai/default-m"
 
-            # Verified CLI session stamps reserved keys for durable background recovery
-            cli_principal = AuthPrincipal(
+            # Session before_create stamps verified CLI keys into hidden server_state.
+            cli_policy_ctx = SessionPolicyContext(
+                framework="adk",
+                agent_name="threadify_agent",
                 user_id="acme:c1",
-                claims={"company_id": "acme", "client_surface": "cli", "cli_model": "coder-m"},
             )
-            with _activate_authenticated_principal(cli_principal):
-                cli_rec = await wrapped.create(
-                    session_id="c-sess",
-                    user_id="acme:c1",
-                    state={"source": "threadify-cli", "ephemeral": True},
+            with _with_claims(
+                {"company_id": "acme", "client_surface": "cli", "cli_model": "coder-m"},
+                user_id="acme:c1",
+            ):
+                create_req = storage_mod.enforce_session_creation_policy(
+                    cli_policy_ctx,
+                    SessionCreateRequest(
+                        session_id="c-sess",
+                        user_id="acme:c1",
+                        state={"source": "threadify-cli", "ephemeral": True},
+                    ),
                 )
-                assert cli_rec.state["_threadify_verified_surface"] == "cli"
-                assert cli_rec.state["_threadify_cli_model"] == "coder-m"
+            assert create_req.hidden is True
+            assert create_req.ttl_seconds == storage_mod.DEFAULT_CLI_SESSION_TTL_SECONDS
+            assert create_req.server_state["_threadify_verified_surface"] == "cli"
+            assert create_req.server_state["_threadify_cli_model"] == "coder-m"
 
-            # Durable background recovery (no active HTTP principal) preserves CLI surface + model
-            req_recovered = _make_llm_request(all_tools, model="openai/default-m")
-            await plugin.before_model_callback(
-                callback_context=SimpleNamespace(state=cli_rec.state),
-                llm_request=req_recovered,
+            # Background recovery (no active HTTP claims) preserves CLI surface and model via server_state.
+            recovered_ctx = _make_model_context(
+                user_id="acme:c1", server_state=dict(create_req.server_state)
             )
-            assert policy_mod.BROWSER_ONLY_TOOLS.isdisjoint(req_recovered.tools_dict)
-            assert policy_mod.CLI_ONLY_TOOLS.issubset(req_recovered.tools_dict)
-            assert req_recovered.model == "openai/coder-m"
+            res_recovered = policy_mod.enforce_surface_policy(
+                recovered_ctx, _make_model_request(all_tools, model="openai/default-m")
+            )
+            assert policy_mod.BROWSER_ONLY_TOOLS.isdisjoint(res_recovered.tools)
+            assert policy_mod.CLI_ONLY_TOOLS.issubset(res_recovered.tools)
+            assert res_recovered.model == "openai/coder-m"
+
+            # Session before_list exposes hidden sessions only to CLI callers.
+            with _with_claims({"company_id": "acme", "client_surface": "cli"}, user_id="acme:c1"):
+                cli_list = storage_mod.enforce_session_list_visibility(
+                    cli_policy_ctx, SessionListQuery(user_id="acme:c1")
+                )
+            assert cli_list.include_hidden is True
+            browser_policy_ctx = SessionPolicyContext(
+                framework="adk",
+                agent_name="threadify_agent",
+                user_id="acme:c1",
+            )
+            with _with_claims({"company_id": "acme"}, user_id="acme:c1"):
+                browser_list = storage_mod.enforce_session_list_visibility(
+                    browser_policy_ctx, SessionListQuery(user_id="acme:c1")
+                )
+            assert browser_list.include_hidden is False
         finally:
-            await wrapped.close()
+            await store.close()
 
     asyncio.run(exercise())
 
 
 def test_cli_auto_approve_disables_ask_question_and_adds_directive():
-    """CLI --auto sessions strip ask_question and instruct the agent not to ask."""
+    """CLI --auto sessions strip ask_question and repo_run_command and add the auto directive."""
     policy_mod = _load_lifecycle("surface_policy")
-    plugin = policy_mod.SurfacePolicyPlugin()
     all_tools = [
         *sorted(policy_mod.CLI_ONLY_TOOLS),
         *sorted(policy_mod.BROWSER_ONLY_TOOLS),
         "ask_question",
         "list_rulebooks",
     ]
-    cli_principal = AuthPrincipal(
-        user_id="acme:cli-user",
-        claims={"threadify_user_id": "cli-user", "company_id": "acme", "client_surface": "cli"},
+    auto_ctx = _make_model_context(
+        state={"source": "threadify-cli", "ephemeral": True, "auto_approve": True}
     )
-    class _AdkStateWrapper:
-        """Non-Mapping wrapper matching google.adk.sessions.State."""
-
-        def __init__(self, data: dict[str, Any]):
-            self._data = data
-
-        def get(self, key: str, default: Any = None) -> Any:
-            return self._data.get(key, default)
-
-        def to_dict(self) -> dict[str, Any]:
-            return dict(self._data)
-
-    auto_ctx = SimpleNamespace(
-        state=_AdkStateWrapper({"source": "threadify-cli", "ephemeral": True, "auto_approve": True})
-    )
-
-    with _activate_authenticated_principal(cli_principal):
-        req = _make_llm_request(all_tools, model="openai/default-m", system_instruction="Base")
-        asyncio.run(plugin.before_model_callback(callback_context=auto_ctx, llm_request=req))
-        decl_names = {d.name for d in req.config.tools[0].function_declarations}
-        assert "ask_question" not in req.tools_dict
-        assert "ask_question" not in decl_names
-        assert policy_mod.CLI_ONLY_TOOLS.issubset(decl_names)
-        assert "Auto-Approve Mode (--auto)" in req.config.system_instruction
-        assert "do NOT apply edits or write files" in req.config.system_instruction
-
-        blocked = asyncio.run(
-            plugin.before_tool_callback(
-                tool=SimpleNamespace(name="ask_question"),
-                tool_args={"question": "Which step?"},
-                tool_context=auto_ctx,
-            )
+    with _with_claims({"threadify_user_id": "cli-user", "company_id": "acme", "client_surface": "cli"}):
+        updated = policy_mod.enforce_surface_policy(
+            auto_ctx, _make_model_request(all_tools, model="openai/default-m")
         )
-        assert blocked == {
-            "ok": False,
-            "error": "Tool 'ask_question' is not available on this client surface.",
-        }
-        assert (
-            asyncio.run(
-                plugin.before_tool_callback(
-                    tool=SimpleNamespace(name="propose_code_change"),
-                    tool_args={},
-                    tool_context=auto_ctx,
-                )
-            )
-            is None
-        )
+    assert "ask_question" not in updated.tools
+    assert "repo_run_command" not in updated.tools
+    assert (policy_mod.CLI_ONLY_TOOLS - {"repo_run_command"}).issubset(updated.tools)
+    assert any("Auto-Approve Mode (--auto)" in d for d in updated.system_directives)
+    assert any("do NOT apply edits or write files" in d for d in updated.system_directives)
 
-    # Browser sessions must NOT disable ask_question or get CLI auto-approve directives even if state carries auto_approve.
-    browser_principal = AuthPrincipal(
-        user_id="acme:browser-user",
-        claims={"threadify_user_id": "browser-user", "company_id": "acme", "client_surface": "browser"},
-    )
-    with _activate_authenticated_principal(browser_principal):
-        req = _make_llm_request(all_tools, model="openai/default-m", system_instruction="Base")
-        asyncio.run(plugin.before_model_callback(callback_context=auto_ctx, llm_request=req))
-        decl_names = {d.name for d in req.config.tools[0].function_declarations}
-        assert "ask_question" in decl_names
-        assert "Auto-Approve Mode" not in req.config.system_instruction
-        assert (
-            asyncio.run(
-                plugin.before_tool_callback(
-                    tool=SimpleNamespace(name="ask_question"),
-                    tool_args={},
-                    tool_context=auto_ctx,
-                )
-            )
-            is None
+    # Browser sessions must NOT disable ask_question or get CLI auto-approve directives.
+    with _with_claims({"threadify_user_id": "browser-user", "company_id": "acme", "client_surface": "browser"}):
+        browser_updated = policy_mod.enforce_surface_policy(
+            auto_ctx, _make_model_request(all_tools, model="openai/default-m")
         )
+    assert "ask_question" in browser_updated.tools
+    assert not any("Auto-Approve Mode" in d for d in browser_updated.system_directives)

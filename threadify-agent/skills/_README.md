@@ -1,1 +1,1 @@
-Edit the [embedded skills](../guidance/skills/) and rebuild the Go tools.
+Edit the canonical [Threadify skills](../../threadify-go/skills/) and rebuild the Go tools.

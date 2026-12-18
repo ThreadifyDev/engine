@@ -23,7 +23,16 @@ def application(pytestconfig, agent):
 
 @pytest.fixture
 def engine(monkeypatch):
-    state = SimpleNamespace(calls=[], respond=lambda request: (200, {"data": {}}))
+    def default_respond(request):
+        if request.path == "/mcp":
+            return 200, {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {"content": [{"type": "text", "text": json.dumps({"data": {}})}]},
+            }
+        return 200, {"data": {}}
+
+    state = SimpleNamespace(calls=[], respond=default_respond)
 
     class Handler(BaseHTTPRequestHandler):
         def serve(self):
@@ -49,7 +58,7 @@ def engine(monkeypatch):
         thread.start()
         state.url = f"http://127.0.0.1:{server.server_port}"
         monkeypatch.setenv("THREADIFY_ENGINE_URL", state.url)
-        monkeypatch.setenv("THREADIFY_GRAPHQL_URL", state.url + "/graphql")
+        monkeypatch.setenv("THREADIFY_MCP_URL", state.url + "/mcp")
         try:
             yield state
         finally:
@@ -62,7 +71,7 @@ def caller(engine, monkeypatch):
     host = HarnestHost()
 
     async def resolve(audience, scopes):
-        assert (audience, scopes) == ("threadify-graphql", ("graphql:query",))
+        assert (audience, scopes) == ("threadify-mcp", ("mcp:call",))
         return Credential("Bearer same-request-token")
 
     monkeypatch.setitem(vars(context), "storage", {"threadify": host}.__getitem__)

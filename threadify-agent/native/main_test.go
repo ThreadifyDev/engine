@@ -25,11 +25,12 @@ func TestReferenceGuides(t *testing.T) {
 	}
 	for _, language := range []string{"javascript", "python", "go"} {
 		for topic, page := range map[string]string{
-			"triggered": "jobs/triggered-steps", "rulebooks": "creating-rulebooks",
-			"idempotency": "tracking-workflows", "refs": "threads",
+			"ending_threads": "ending-threads", "triggered": "jobs/triggered-steps",
+			"rulebooks": "creating-rulebooks", "idempotency": "tracking-workflows", "refs": "threads",
 		} {
 			cases[referenceInput{language, topic}] = docs + "core-concepts/" + page + ".md"
 		}
+		cases[referenceInput{language, "connectors"}] = docs + "connectors.md"
 	}
 	for input, url := range cases {
 		t.Run(input.Kind+"/"+input.Topic, func(t *testing.T) {

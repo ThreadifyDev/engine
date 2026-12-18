@@ -3,13 +3,27 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = {"linux/amd64", "linux/arm64", "darwin/arm64", "windows/amd64"}
 
 
+def _expected_server_tools():
+    native = ROOT.parent / "threadify-agent/native"
+    names = set()
+    for rel in ("definitions.go", "main.go"):
+        path = native / rel
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            names.update(re.findall(r'register\[[^\]]+\]\("([^"]+)"', text))
+            names.update(re.findall(r'unit\.Named\("([^"]+)"', text))
+    return names
+
+
 def check(root=ROOT):
+    expected_units = _expected_server_tools()
     assets = root / "internal/agentbundle/assets"
     manifest = json.loads((assets / "runtimes.json").read_text())
     if set(manifest) != PLATFORMS:
@@ -34,8 +48,8 @@ def check(root=ROOT):
                     "source/.harnest/units/go/threadify-tools.exe"}.issubset(files):
                 raise ValueError(f"compiled agent is missing required entry points: {platform}")
             units = {Path(name).stem for name in files if name.startswith("source/tools/") and name.endswith(".unit")}
-            if len(units) != 10 or any(f"source/tools/{name}.py" in files for name in units):
-                raise ValueError(f"expected 10 compiled server tools: {platform}")
+            if not units or (expected_units and units != expected_units) or any(f"source/tools/{name}.py" in files for name in units):
+                raise ValueError(f"unexpected compiled server tools: {platform}")
     print("All four native agents and pinned runtime archives verified")
 
 

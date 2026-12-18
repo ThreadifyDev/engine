@@ -37,27 +37,11 @@ def test_engine_session_scopes_harnest_history_and_honors_revocation(client, mon
     assert headers[0] == "Bearer synthetic-session"
 
 
-def _iter_routes(routes):
-    for route in routes:
-        nested = getattr(route, "original_router", None)
-        if nested is not None:
-            yield from _iter_routes(getattr(nested, "routes", ()))
-        else:
-            yield route
-
-
 def _live_store_from_client(client):
-    """Unwrap the live ThreadifySessions instance owned by the smoke TestClient app."""
-    for route in _iter_routes(client.app.routes):
-        if getattr(route, "path", None) == "/sessions/{session_id}" and "DELETE" in getattr(route, "methods", ()):
-            closure = route.endpoint.__closure__ or ()
-            for cell in closure:
-                obj = cell.cell_contents
-                while obj is not None:
-                    if hasattr(obj, "_checkpoint_store") and obj._checkpoint_store is not None:
-                        return obj._checkpoint_store
-                    obj = getattr(obj, "_driver", None) or getattr(obj, "_inner", None)
-    raise AssertionError("Unable to locate live ThreadifySessions on smoke TestClient")
+    """Return the live session store exposed on Harnest's typed AppRuntime handle."""
+    from harnest.testing import inspect_app
+
+    return inspect_app(client.app).session_store
 
 
 def test_cli_api_key_ephemeral_visibility_and_delete_purges_durability(
@@ -192,19 +176,10 @@ def test_cli_api_key_ephemeral_visibility_and_delete_purges_durability(
 
 
 def _live_root_agent_from_client(client):
-    """Unwrap the live ADK root agent owned by the smoke TestClient app."""
-    for route in _iter_routes(client.app.routes):
-        if getattr(route, "path", None) == "/sessions/{session_id}" and "DELETE" in getattr(route, "methods", ()):
-            closure = route.endpoint.__closure__ or ()
-            for cell in closure:
-                obj = cell.cell_contents
-                while obj is not None:
-                    app_obj = getattr(obj, "application", None)
-                    fw = getattr(app_obj, "framework_app", None)
-                    if fw is not None and getattr(fw, "root_agent", None) is not None:
-                        return fw.root_agent
-                    obj = getattr(obj, "_driver", None) or getattr(obj, "_inner", None)
-    raise AssertionError("Unable to locate live root_agent on smoke TestClient")
+    """Return the live root agent exposed on Harnest's typed AppRuntime handle."""
+    from harnest.testing import inspect_app
+
+    return inspect_app(client.app).root_agent
 
 
 def test_parallel_client_and_server_tools_retain_credentials(
@@ -227,15 +202,20 @@ def test_parallel_client_and_server_tools_retain_credentials(
             if lower.get("authorization") == "Bearer browser-parallel-token":
                 return 200, {"user_id": "same-user", "company_id": "company-a"}
             return 401, {}
-        if request.path == "/graphql":
+        if request.path == "/mcp":
             graphql_calls.append(lower)
-            return 200, {
+            payload = {
                 "data": {
                     "rulebooks": {
                         "items": [{"id": "rb-1", "name": "checkout_sequence_demo"}],
                         "totalCount": 1,
                     }
                 }
+            }
+            return 200, {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {"content": [{"type": "text", "text": json.dumps(payload)}]},
             }
         return 404, {}
 
@@ -343,7 +323,7 @@ def test_parallel_client_and_server_tools_retain_credentials(
                 frame = json.loads(line[6:])
                 if frame.get("type") == "response.completed":
                     completed_payload = frame
-        assert completed_payload is not None and completed_payload["status"] == "requires_action"
+        assert completed_payload is not None and completed_payload["status"] == "requires_action", r1.text
         action = completed_payload["requiredAction"]
         assert action["name"] == "repo_list_files"
 

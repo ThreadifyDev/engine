@@ -77,7 +77,7 @@ Args:
     refKey: The entity identifier value, for example CUST-4981 or user_123.
         this is not a reference field name.
     type: The profile type paired with refKey, such as Customer profile.
-    range: Computed-metric window: 7d, 30d, or 90d.`, graphqlTool),
+    range: Computed-metric window: 7d, 30d, or 90d.`, mcpTool),
 		register[getOldestThreadInput]("get_oldest_thread", `Return the single oldest Threadify thread matching typed filters.
 
 Args:
@@ -89,12 +89,12 @@ Args:
     startedAfter: Include starts after this ISO-8601 timestamp.
     startedBefore: Include starts before this ISO-8601 timestamp.
     completedAfter: Include completions after this ISO-8601 timestamp.
-    completedBefore: Include completions before this ISO-8601 timestamp.`, graphqlTool),
+    completedBefore: Include completions before this ISO-8601 timestamp.`, mcpTool),
 		register[getRulebookInput]("get_rulebook", `Read a rulebook's TypeScript source, rules and metadata, including an optional exact version.
 
 Args:
     id: Exact rulebook UUID from list_rulebooks or a thread's rulebookId.
-    version: Positive version number; omit to read the latest version.`, graphqlTool),
+    version: Positive version number; omit to read the latest version.`, mcpTool),
 		register[getRulebookViolationsInput]("get_rulebook_violations", `Find rulebook violations by rulebook, reference, severity, or time.
 
 Args:
@@ -105,25 +105,25 @@ Args:
     severity: Accepted violation severities.
     startedAfter: Include violations after this ISO-8601 timestamp.
     startedBefore: Include violations before this ISO-8601 timestamp.
-    limit: Maximum results from 1 through 100.`, graphqlTool),
+    limit: Maximum results from 1 through 100.`, mcpTool),
 		register[getThreadInput]("get_thread", `Deep-dive one Threadify thread, including steps, history, and violations.
 
 Args:
-    id: Exact Threadify thread UUID returned by a Threadify search or event.`, graphqlTool),
-		register[listEntityProfileTypesInput]("list_entity_profile_types", `List accessible entity profile types before searching for an entity.`, graphqlTool),
+    id: Exact Threadify thread UUID returned by a Threadify search or event.`, mcpTool),
+		register[listEntityProfileTypesInput]("list_entity_profile_types", `List accessible entity profile types before searching for an entity.`, mcpTool),
 		register[listEntityProfilesInput]("list_entity_profiles", `Find entity identifiers within a known profile type.
 
 Args:
     type: Exact profile type name returned by list_entity_profile_types.
     search: Optional text matched against entity names and reference values.
     limit: Page size, bounded to 1..100.
-    offset: Zero-based result offset.`, graphqlTool),
+    offset: Zero-based result offset.`, mcpTool),
 		register[listRulebooksInput]("list_rulebooks", `Find accessible rulebooks and their exact IDs before reading or opening one.
 
 Args:
     search: Rulebook name search text; empty lists accessible rulebooks.
     limit: Page size, bounded to 1..100.
-    offset: Zero-based result offset.`, graphqlTool),
+    offset: Zero-based result offset.`, mcpTool),
 		register[searchThreadsInput]("search_threads", `Search newest-first Threadify threads with typed filters and pagination.
 
 Args:
@@ -137,6 +137,6 @@ Args:
     completedAfter: Include completions after this ISO-8601 timestamp.
     completedBefore: Include completions before this ISO-8601 timestamp.
     limit: Page size from 1 through 100.
-    offset: Zero-based offset in the newest-first result set.`, graphqlTool),
+    offset: Zero-based offset in the newest-first result set.`, mcpTool),
 	}
 }

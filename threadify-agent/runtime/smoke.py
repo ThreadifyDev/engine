@@ -45,7 +45,10 @@ async def check_guidance(artifact, application, root):
     extra_markdown = any(path != source / "instructions.md" for path in source.rglob("*.md"))
     if extra_markdown or any(source.rglob("guidance.json.gz")):
         raise AssertionError("Unexpected loose guidance in the production agent")
-    expected_skills = {path.name for path in (root / "guidance/skills").iterdir() if path.is_dir()}
+    expected_skills = {
+        path.name for path in (root.parent / "threadify-go/skills").iterdir()
+        if path.is_dir() and not path.name.startswith((".", "_"))
+    }
     active = create_agent_context(
         framework=application.framework, agent_name=application.target.name, invocation_id="smoke",
         user_id="smoke", session_id="smoke", metadata={}, resources={}, skill_registry=application.skill_registry)

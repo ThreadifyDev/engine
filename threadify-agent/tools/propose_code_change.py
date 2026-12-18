@@ -18,10 +18,11 @@ def propose_code_change(
     propose_rulebook instead so the CLI compiles and validates TypeScript.
 
     The agent never writes files directly. Put every file of one logical change in
-    `files` (for example a shared Threadify client helper plus the handlers that
-    call it): the CLI shows one diff, builds a `git apply`-compatible `.patch`,
-    and applies, saves, or reverts (`/undo`) the whole change atomically after the
-    user approves.
+    `files` (for example a thin startup module exporting the shared Threadify
+    connection plus the business handlers that call the SDK directly—do not invent
+    a wrapper class or custom recordStep abstraction): the CLI shows one diff,
+    builds a `git apply`-compatible `.patch`, and applies, saves, or reverts
+    (`/undo`) the whole change atomically after the user approves.
 
     Args:
         summary: Short summary of why this Threadify change is recommended.

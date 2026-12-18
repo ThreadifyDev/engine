@@ -4,7 +4,7 @@ import unicodedata
 from harnest import lifecycle
 from harnest.credentials import Credential
 from harnest.lib.native import hook
-from harnest.runtime_auth import AuthPrincipal, AuthenticationError
+from harnest.auth import AuthPrincipal, AuthenticationError
 
 
 def _header(headers, name: str) -> str:

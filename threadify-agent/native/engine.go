@@ -27,7 +27,7 @@ type engine struct {
 	path     string
 }
 type connection struct {
-	Authorization, Engine, GraphQL, Timeout, MaxBytes string
+	Authorization, Engine, MCP, Timeout, MaxBytes string
 }
 type handler func(*engine, string, object) object
 
@@ -45,9 +45,12 @@ func register[T any](name, doc string, run handler) unit.Registration {
 
 func (e *engine) connect(audience string) error {
 	// Harnest returns only configured overrides and this invocation's credential.
-	e.settings = connection{Engine: defaultEngine, GraphQL: defaultEngine + "/graphql", Timeout: "30", MaxBytes: "1048576"}
+	e.settings = connection{Engine: defaultEngine, Timeout: "30", MaxBytes: "1048576"}
 	if e.host("connection", object{"audience": audience, "scope": scopes[audience]}, &e.settings) != nil || e.settings.Authorization == "" {
 		return errors.New("Threadify rejected the caller's credentials.")
+	}
+	if strings.TrimSpace(e.settings.MCP) == "" {
+		e.settings.MCP = strings.TrimRight(strings.TrimSpace(e.settings.Engine), "/") + "/mcp"
 	}
 	return nil
 }
@@ -78,6 +81,11 @@ var errOversize = errors.New("response too large")
 
 // Authenticated requests never follow redirects, use cookies or ambient proxies.
 func request(ctx context.Context, method, endpoint, authorization string, payload any, timeout time.Duration, limit int64) (int, []byte, error) {
+	status, _, data, err := requestWithHeaders(ctx, method, endpoint, authorization, payload, nil, timeout, limit)
+	return status, data, err
+}
+
+func requestWithHeaders(ctx context.Context, method, endpoint, authorization string, payload any, extraHeaders map[string]string, timeout time.Duration, limit int64) (int, string, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var body io.Reader
@@ -86,29 +94,36 @@ func request(ctx context.Context, method, endpoint, authorization string, payloa
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
-		return 0, nil, err
+		return 0, "", nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if strings.HasPrefix(strings.ToLower(authorization), "bearer ") {
-		req.Header.Set("Authorization", authorization)
-	} else if authorization != "" {
-		req.Header.Set("X-API-Key", authorization)
+	for k, v := range extraHeaders {
+		req.Header.Set(k, v)
 	}
+	applyAuthHeader(req, authorization)
 	req.Header.Set("User-Agent", "threadify-harnest-agent/0.1.0")
 	httpClient := http.Client{Transport: client.Transport, CheckRedirect: client.CheckRedirect}
 	res, err := httpClient.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, "", nil, err
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if int64(len(data)) > limit {
 		err = errOversize
 	}
-	return res.StatusCode, data, err
+	return res.StatusCode, res.Header.Get("Content-Type"), data, err
+}
+
+func applyAuthHeader(req *http.Request, authorization string) {
+	if strings.HasPrefix(strings.ToLower(authorization), "bearer ") {
+		req.Header.Set("Authorization", authorization)
+	} else if authorization != "" {
+		req.Header.Set("X-API-Key", authorization)
+	}
 }
 
 func encoded(v any) string {
