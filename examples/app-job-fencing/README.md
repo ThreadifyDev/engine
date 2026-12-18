@@ -1,6 +1,6 @@
 # Trigger-only step and worker failover
 
-The [worker](worker.mjs) defines `step(name, callback, { triggerOnly: true })`
+The [worker](worker.mjs) defines `triggeredStep(name, { run })`
 once, then registers it through `Threadify.connect` with `steps: [fulfill]`.
 The [integration test](../../threadify-go/cmd/server/app_jobs_integration_test.go)
 starts a real Engine and two workers against disposable PostgreSQL.

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 const sdk = process.env.THREADIFY_SMOKE_SDK_DIR || resolve(import.meta.dirname, '../../threadify-sdk');
-const { Threadify, step } = await import(pathToFileURL(resolve(sdk, 'src/index.js')));
+const { Threadify, triggeredStep } = await import(pathToFileURL(resolve(sdk, 'src/index.js')));
 const [url, version, stepName] = process.argv.slice(2);
 const emit = (event, data = {}) => console.log(JSON.stringify({ event, version, ...data }));
 let unblock;
@@ -14,30 +14,34 @@ const input = createInterface({ input: process.stdin });
 input.on('line', line => { if (line === 'continue') unblock(); });
 
 const staleNotified = new Set();
-const fulfill = step(stepName, async ctx => {
-  const reservation = await ctx.step('inventory_reserved', () => {
-    emit('reserve_called', { runId: ctx.run.id });
-    return { reservationId: 'res-1', orderId: ctx.input.orderId };
-  });
-  emit('reservation_loaded', { runId: ctx.run.id, reservation });
-  try {
-    const shipment = await ctx.step('shipment_dispatched', async () => {
-      if (version === '1') {
-        emit('blocked', { runId: ctx.run.id });
-        await barrier;
-      }
-      emit('ship_called', { runId: ctx.run.id });
-      return { tracking: version === '1' ? 'STALE' : 'TRK-2', reservationId: reservation.reservationId };
+const fulfill = triggeredStep(stepName, {
+  version,
+  timeout: '2m',
+  async run(ctx) {
+    const reservation = await ctx.step('inventory_reserved', () => {
+      emit('reserve_called', { runId: ctx.run.id });
+      return { reservationId: 'res-1', orderId: ctx.input.orderId };
     });
-    return shipment;
-  } catch (err) {
-    if (err?.response?.code === 'lease_lost' && !staleNotified.has(ctx.run.id)) {
-      staleNotified.add(ctx.run.id);
-      emit('stale_rejected', { runId: ctx.run.id });
+    emit('reservation_loaded', { runId: ctx.run.id, reservation });
+    try {
+      const shipment = await ctx.step('shipment_dispatched', async () => {
+        if (version === '1') {
+          emit('blocked', { runId: ctx.run.id });
+          await barrier;
+        }
+        emit('ship_called', { runId: ctx.run.id });
+        return { tracking: version === '1' ? 'STALE' : 'TRK-2', reservationId: reservation.reservationId };
+      });
+      return shipment;
+    } catch (err) {
+      if (err?.response?.code === 'lease_lost' && !staleNotified.has(ctx.run.id)) {
+        staleNotified.add(ctx.run.id);
+        emit('stale_rejected', { runId: ctx.run.id });
+      }
+      throw err;
     }
-    throw err;
-  }
-}, { triggerOnly: true, version, timeout: '2m' });
+  },
+});
 const conn = await Threadify.connect(url, process.env.THREADIFY_TEST_API_KEY, 'fencing-test-app', {
   steps: [fulfill], stepConcurrency: 1,
 });

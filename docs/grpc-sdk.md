@@ -222,8 +222,8 @@ from pytest.
 | Stream lifecycle | Handler tests cover ready handshake, cancellation, backpressure and shutdown; live Go/Python runs reject pending notification waits on abrupt disconnect and check acknowledged close |
 
 The trigger-only step checks exercise the public worker API across all three
-SDKs (JavaScript `step(..., { triggerOnly: true })` / `steps`, Go
-`StepDefinition{TriggerOnly: true}` / `WithSteps`, Python `step(..., trigger_only=True)` / `steps`).
+SDKs (JavaScript `triggeredStep(name, { run })` / `steps`, Go
+`TriggeredStep{Name, Run}` / `WithSteps`, Python `triggered_step(name, run)` / `steps`).
 This matrix summarizes automated feature coverage rather than exhaustive
 combinations. Real-browser verification, production ingress/replica failover,
 and sustained load/soak tests are run as deployment checks. Archived reads use
