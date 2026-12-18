@@ -13,7 +13,6 @@ import (
 	"strings"
 	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
-	"threadify-go/shared/slug"
 	"time"
 
 	"github.com/threadify/engine/internal/domain"
@@ -662,7 +661,7 @@ func (r *queryResolver) EntityProfile(ctx context.Context, id *string, refKey *s
 	}
 
 	if refKey != nil && typeArg != nil && *refKey != "" && *typeArg != "" {
-		return r.resolveEntityProfileByTypeNameJoined(ctx, companyID, slug.ToSlug(*typeArg), *refKey)
+		return r.resolveEntityProfileByTypeNameJoined(ctx, companyID, strings.ToLower(strings.TrimSpace(*typeArg)), *refKey)
 	}
 
 	return nil, fmt.Errorf("must provide either id or both refKey and type")
@@ -722,7 +721,7 @@ func (r *queryResolver) EntityProfilesByType(ctx context.Context, typeArg string
 		searchVal = *search
 	}
 
-	conn, err := r.resolveEntityProfilesByTypeJoined(ctx, companyID, slug.ToSlug(typeArg), searchVal, limitVal, offsetVal)
+	conn, err := r.resolveEntityProfilesByTypeJoined(ctx, companyID, strings.ToLower(strings.TrimSpace(typeArg)), searchVal, limitVal, offsetVal)
 	if err != nil {
 		r.logger.Error("failed to list entity profiles by type",
 			zap.String("company_id", companyID),

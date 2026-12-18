@@ -109,7 +109,6 @@ declare module "@threadify/profiles" {
     readonly severity: Expr;
     readonly violationType: Expr;
     readonly rule: Expr;
-    readonly rulebook: Expr;
     readonly timestamp: Expr;
     readonly name: Expr;
     readonly recordedAt: Expr;

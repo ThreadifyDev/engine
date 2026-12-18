@@ -722,6 +722,10 @@ func (r *RulebookRepository) GetRulebooksAndVersionsBatch(
 // while any active importer (live, testing, or draft) references this rulebook.
 // Returns (statusCode: 200, 403, 404, 409).
 func (r *RulebookRepository) SoftDeleteScoped(ctx context.Context, rulebookID, companyID string) (int, error) {
+	// A malformed ID can't match a rulebook, so report it as missing rather than fail the UUID cast.
+	if _, err := uuid.Parse(rulebookID); err != nil {
+		return 404, nil
+	}
 	scope := TeamScopeFromContext(ctx)
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -778,6 +782,9 @@ func (r *RulebookRepository) SoftDeleteScoped(ctx context.Context, rulebookID, c
 // when this is the live version) in a single transaction.
 // Returns (statusCode: 200, 403, 404, 409).
 func (r *RulebookRepository) SoftDeleteVersionScoped(ctx context.Context, rulebookID string, version int, companyID string) (int, string, error) {
+	if _, err := uuid.Parse(rulebookID); err != nil {
+		return 404, "rulebook_not_found", nil
+	}
 	scope := TeamScopeFromContext(ctx)
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {

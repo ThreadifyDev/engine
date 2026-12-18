@@ -8,6 +8,7 @@ import (
 	"threadify-go/shared/domain"
 	serror "threadify-go/shared/errors"
 	"threadify-go/shared/registry"
+	"threadify-go/shared/slug"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -277,10 +278,10 @@ func (r *EntityProfileRepo) GetProfileWithTypeByTypeName(ctx context.Context, co
 		FROM entity_profile ep
 		JOIN entity_profile_type ept ON ept.id = ep.entity_profile_type_id
 		LEFT JOIN teams tm ON tm.id = ept.team_id
-		WHERE ep.company_id = $1 AND ept.slug = $2 AND ep.ref_key = $3`
-	args := []any{companyID, typeSlug, refKey}
+		WHERE ep.company_id = $1 AND ept.slug IN ($2, $4) AND ep.ref_key = $3`
+	args := []any{companyID, typeSlug, refKey, slug.ToSlug(typeSlug)}
 	if scoped {
-		query += ` AND ept.team_id = $4`
+		query += ` AND ept.team_id = $5`
 		args = append(args, teamID)
 	}
 
@@ -323,9 +324,9 @@ func (r *EntityProfileRepo) ListProfilesWithType(ctx context.Context, companyID,
 	}
 
 	teamClause := ""
-	args := []any{companyID, typeName, hasSearch, searchPattern, limit, offset}
+	args := []any{companyID, typeName, hasSearch, searchPattern, limit, offset, slug.ToSlug(typeName)}
 	if scoped {
-		teamClause = ` AND ept.team_id = $7`
+		teamClause = ` AND ept.team_id = $8`
 		args = append(args, teamID)
 	}
 
@@ -338,7 +339,7 @@ func (r *EntityProfileRepo) ListProfilesWithType(ctx context.Context, companyID,
 			       ` + eptMetricsSubquery + `
 			FROM entity_profile_type ept
 			LEFT JOIN teams tm ON tm.id = ept.team_id
-			WHERE ept.company_id = $1 AND ept.slug = $2 AND ept.archived_at IS NULL` + teamClause + `
+			WHERE ept.company_id = $1 AND ept.slug IN ($2, $7) AND ept.archived_at IS NULL` + teamClause + `
 			LIMIT 1
 		),
 		matched_profiles AS (

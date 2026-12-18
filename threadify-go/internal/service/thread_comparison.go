@@ -119,7 +119,7 @@ type attachedRuleCheck struct {
 	Severity        string                `json:"severity"`
 	Description     string                `json:"description,omitempty"`
 	Trigger         string                `json:"trigger"`
-	Status          string                `json:"status"` // "passed" | "violated" | "denied" | "timer_pending" | "timer_cancelled" | "unreached"
+	Status          string                `json:"status"` // "passed" | "triggered" | "violated" | "denied" | "timer_pending" | "timer_cancelled" | "unreached"
 	Message         string                `json:"message,omitempty"`
 	StepReferences  []string              `json:"stepReferences,omitempty"`
 	TimerDeadlineAt string                `json:"timerDeadlineAt,omitempty"`
@@ -784,12 +784,23 @@ func (b *comparisonBuilder) isRuleTriggered(r rulebook.Rule, denialCount int, is
 	return false
 }
 
+func (b *comparisonBuilder) ruleTriggeredJobs(rbName string, r rulebook.Rule) bool {
+	for _, jn := range r.Triggers {
+		st := threadCompTriggerEdgeStatus(b.runsByJob[strings.TrimSpace(jn)], r.Name, rbName)
+		if st == "matched" || st == "violated" {
+			return true
+		}
+	}
+	return false
+}
+
 func threadCompRuleCheckStatus(
 	rViols []unpackedViolation,
 	rDenials []rulebook.StepDenial,
 	denialCount int,
 	timer *ComparisonTimer,
 	triggered bool,
+	triggeredJob bool,
 ) (string, string) {
 	switch {
 	case len(rViols) > 0:
@@ -801,6 +812,9 @@ func threadCompRuleCheckStatus(
 	case timer != nil && timer.Status == "cancelled" && !triggered:
 		return "timer_cancelled", timer.Message
 	case triggered:
+		if triggeredJob {
+			return "triggered", ""
+		}
 		return "passed", ""
 	default:
 		return "unreached", ""
@@ -816,8 +830,9 @@ func threadCompBuildAttachedRuleCheck(
 	denialCount int,
 	timer *ComparisonTimer,
 	triggered bool,
+	triggeredJob bool,
 ) attachedRuleCheck {
-	ruleStatus, message := threadCompRuleCheckStatus(rViols, rDenials, denialCount, timer, triggered)
+	ruleStatus, message := threadCompRuleCheckStatus(rViols, rDenials, denialCount, timer, triggered, triggeredJob)
 	check := attachedRuleCheck{
 		Name:            r.Name,
 		Rulebook:        rbName,
@@ -985,7 +1000,8 @@ func (b *comparisonBuilder) applyRuleCheck(rbName string, rbVer int, r rulebook.
 		}
 	}
 
-	check := threadCompBuildAttachedRuleCheck(rbName, rbVer, r, rViols, rDenials, denialCount, timer, triggered)
+	triggeredJob := triggered && b.ruleTriggeredJobs(rbName, r)
+	check := threadCompBuildAttachedRuleCheck(rbName, rbVer, r, rViols, rDenials, denialCount, timer, triggered, triggeredJob)
 	hostNodeIDs := b.resolveRuleHostNodes(r, isTerminal, threadStatus, rDenials)
 	b.attachRuleCheckToHosts(rbName, r, check, hostNodeIDs)
 	b.wireRuleStepReferences(r, hostNodeIDs)
@@ -1028,12 +1044,15 @@ func (check attachedRuleCheck) forStep(name string, actual bool) attachedRuleChe
 		}
 	}
 	check.ViolationCount, check.DenialCount = len(check.Violations), sumDenials(check.Denials)
+	origStatus := check.Status
 	check.Status, check.Message = "unreached", ""
 	switch {
 	case check.ViolationCount > 0:
 		check.Status, check.Message = "violated", check.Violations[0].Message
 	case check.DenialCount > 0:
 		check.Status, check.Message = "denied", check.Denials[0].Message
+	case actual && origStatus == "triggered":
+		check.Status = "triggered"
 	case actual:
 		check.Status = "passed"
 	}

@@ -596,3 +596,46 @@ func TestComparisonExplicitDependencies(t *testing.T) {
 		t.Fatalf("dependencies: %+v", flow.Edges)
 	}
 }
+
+func TestComparisonTriggeredRuleStatusDistinctFromPassed(t *testing.T) {
+	rb := &rulebook.Rulebook{
+		Name: "payments",
+		Rules: []rulebook.Rule{
+			{Name: "guard_charge", Before: []string{"charge_payment"}, Severity: "critical"},
+			{Name: "send_receipt", On: []string{"charge_payment"}, Triggers: []string{"receipt_job"}, Severity: "major"},
+			{Name: "freeze_on_fail", On: []string{"refund_order"}, Triggers: []string{"freeze_job"}, Severity: "critical"},
+		},
+	}
+	flow := BuildThreadComparisonFlow(ThreadComparisonInput{
+		Thread: &domain.Thread{ID: "t1", Status: domain.ThreadStatusCompleted},
+		Bundle: &rulebook.Bundle{Members: []rulebook.VersionedRulebook{{Version: 1, Rulebook: rb}}},
+		Steps: []*domain.StepStateInfo{
+			{StepName: "charge_payment", Status: "success"},
+			{StepName: "refund_order", Status: "failed"},
+		},
+		JobRuns: []domain.JobRun{
+			{ID: "r1", JobName: "receipt_job", Status: domain.JobRunStatusCompleted, TriggerContextJSON: []byte(`{"rule":"send_receipt","rulebook":"payments"}`)},
+			{ID: "r2", JobName: "freeze_job", Status: domain.JobRunStatusCompleted, TriggerContextJSON: []byte(`{"rule":"freeze_on_fail","rulebook":"payments"}`)},
+		},
+	})
+	statuses := map[string]string{}
+	for _, n := range flow.Nodes {
+		if n.Kind != "step" {
+			continue
+		}
+		if raw, ok := n.Metadata["rules"].([]attachedRuleCheck); ok {
+			for _, c := range raw {
+				statuses[c.Name] = c.Status
+			}
+		}
+	}
+	if statuses["guard_charge"] != "passed" {
+		t.Fatalf("expected guard_charge=passed, got %q (%v)", statuses["guard_charge"], statuses)
+	}
+	if statuses["send_receipt"] != "triggered" {
+		t.Fatalf("expected send_receipt=triggered, got %q (%v)", statuses["send_receipt"], statuses)
+	}
+	if statuses["freeze_on_fail"] != "triggered" {
+		t.Fatalf("expected freeze_on_fail=triggered, got %q (%v)", statuses["freeze_on_fail"], statuses)
+	}
+}
