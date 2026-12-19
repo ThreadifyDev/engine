@@ -37,17 +37,35 @@ func TestPortableRuntimeClientToolContinuation(t *testing.T) {
 		case "/v1/agent/identity":
 			identities.Add(1)
 			io.WriteString(w, `{"user_id":"integration-user","company_id":"integration-company"}`)
-		case "/graphql":
-			var query struct {
-				Query     string            `json:"query"`
-				Variables map[string]string `json:"variables"`
+		case "/mcp":
+			var rpc struct {
+				ID     any    `json:"id"`
+				Method string `json:"method"`
+				Params struct {
+					Name      string         `json:"name"`
+					Arguments map[string]any `json:"arguments"`
+				} `json:"params"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&query); err != nil || !strings.Contains(query.Query, "rulebook(id: $id") || query.Variables["id"] != rulebookID {
+			if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil || rpc.Method != "tools/call" || rpc.Params.Name != "get_rulebook" || rpc.Params.Arguments["id"] != rulebookID {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 			rulebookReads.Add(1)
-			io.WriteString(w, `{"data":{"rulebook":{"rulebook":{"id":"`+rulebookID+`","name":"Integration rulebook"},"version":{"source":"import { rulebook } from '@threadify/rules'; export default rulebook('Checkout', [], { maxDuration: '1h' });"}}}}`)
+			payload, _ := json.Marshal(map[string]any{
+				"data": map[string]any{
+					"rulebook": map[string]any{
+						"rulebook": map[string]any{"id": rulebookID, "name": "Integration rulebook"},
+						"version":  map[string]any{"source": "import { rulebook } from '@threadify/rules'; export default rulebook('Checkout', [], { maxDuration: '1h' });"},
+					},
+				},
+			})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      rpc.ID,
+				"result": map[string]any{
+					"content": []map[string]any{{"type": "text", "text": string(payload)}},
+				},
+			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
