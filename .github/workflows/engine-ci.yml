@@ -184,7 +184,7 @@ jobs:
         if: matrix.target == 'linux-amd64'
         with:
           repository: Usefused/harnest
-          ref: a4bd989718452e149fcf723b84e1526380e9cfa8 # v0.5.0
+          ref: 114519e65e24c7eed33379e744f7c654f0f3a446 # v0.5.1
           path: .agent-compiler
           persist-credentials: false
       - uses: actions/setup-go@v6
