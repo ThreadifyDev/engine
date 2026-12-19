@@ -60,7 +60,7 @@ def _find_cli() -> str:
 
 
 def _local_python_sdk() -> Path | None:
-    if os.environ.get("E2E_USE_PYPI_SDK") == "1":
+    if os.environ.get("E2E_USE_PYPI_SDK") == "1" or os.environ.get("E2E_USE_PUBLISHED_SDKS") == "1":
         return None
     env_path = os.environ.get("THREADIFY_PYTHON_SDK_PATH")
     if env_path:

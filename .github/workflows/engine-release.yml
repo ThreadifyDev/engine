@@ -17,6 +17,7 @@ on:
       - 'install.sh'
       - 'web/**'
       - 'threadify-agent/**'
+      - 'e2e/workflow-eval/**'
       - '.nvmrc'
 
 # Serialize tagging/publishing so two main pushes cannot claim the same version.

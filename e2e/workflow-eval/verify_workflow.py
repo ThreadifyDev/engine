@@ -93,7 +93,7 @@ def _ensure_venv_with_sdk(workspace: Path, local_python_sdk: Path | None) -> Pat
     overlay_local_sdk_if_installed(workspace, local_python_sdk)
     venv_py = workspace / ".venv" / "bin" / "python"
     if not venv_py.exists():
-        _run(["uv", "venv", str(workspace / ".venv")], cwd=workspace)
+        _run(["uv", "venv", "--python", "3.12", str(workspace / ".venv")], cwd=workspace)
 
     # Install workspace dependencies (including threadify-sdk if declared)
     _run(["uv", "sync", "--active"], cwd=workspace, env={**os.environ, "VIRTUAL_ENV": str(workspace / ".venv")})

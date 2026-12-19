@@ -155,7 +155,7 @@ def ensure_sdk_python(local_python_sdk: Path | None) -> Path:
         if probe.returncode == 0:
             return venv_py
 
-    subprocess.run(["uv", "venv", "--clear", str(cache_dir)], check=True, capture_output=True)
+    subprocess.run(["uv", "venv", "--python", "3.12", "--clear", str(cache_dir)], check=True, capture_output=True)
     if local_python_sdk and local_python_sdk.exists():
         subprocess.run(
             ["uv", "pip", "install", "--python", str(venv_py), "-e", str(local_python_sdk)],

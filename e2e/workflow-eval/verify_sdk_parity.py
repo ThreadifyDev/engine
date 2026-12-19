@@ -104,10 +104,11 @@ def verify_sdk_parity(
     ref_val = f"PAR-{tag}"
     venv_py = ensure_sdk_python(local_python_sdk)
 
+    use_published = os.environ.get("E2E_USE_PUBLISHED_SDKS") == "1"
     js_index = REPO_ROOT / "threadify-sdk" / "src" / "index.js"
     go_sdk_dir = REPO_ROOT / "threadify-sdk-go"
-    assert js_index.exists(), f"Missing Node SDK checkout at {js_index}"
-    assert (go_sdk_dir / "go.mod").exists(), f"Missing Go SDK checkout at {go_sdk_dir}"
+    has_local_js = not use_published and js_index.exists()
+    has_local_go = not use_published and (go_sdk_dir / "go.mod").exists()
 
     workdir = Path(tempfile.mkdtemp(prefix="threadify-e2e-parity-"))
     thread_id = ""
@@ -125,8 +126,9 @@ def verify_sdk_parity(
         thread_id = py_res["thread_id"]
 
         # 2. Node/JS SDK resumes the same threadKey and records `js_step`.
+        js_import = str(js_index) if has_local_js else str(_ensure_published_js_sdk())
         js_file = workdir / "step.mjs"
-        js_file.write_text(_JS_STEP.replace("__JS_SDK_INDEX__", str(js_index)), encoding="utf-8")
+        js_file.write_text(_JS_STEP.replace("__JS_SDK_INDEX__", js_import), encoding="utf-8")
         js_proc = subprocess.run(["node", str(js_file)], env=shared_env, capture_output=True, text=True, timeout=60)
         assert js_proc.returncode == 0, f"Node SDK step failed:\n{js_proc.stdout}\n{js_proc.stderr}"
         js_res = _extract_json_out(js_proc.stdout, "Node SDK")
@@ -135,18 +137,31 @@ def verify_sdk_parity(
         # 3. Go SDK resumes the same threadKey and records `go_step`.
         go_dir = workdir / "goparity"
         go_dir.mkdir()
-        go_mod_name = _read_go_module(go_sdk_dir / "go.mod")
-        (go_dir / "go.mod").write_text(
-            f"module e2eparity\n\ngo 1.24\n\nrequire {go_mod_name} v0.0.0\n\nreplace {go_mod_name} => {go_sdk_dir}\n",
-            encoding="utf-8",
-        )
+        if has_local_go:
+            go_mod_name = _read_go_module(go_sdk_dir / "go.mod")
+            (go_dir / "go.mod").write_text(
+                f"module e2eparity\n\ngo 1.24\n\nrequire {go_mod_name} v0.0.0\n\nreplace {go_mod_name} => {go_sdk_dir}\n",
+                encoding="utf-8",
+            )
+            if (go_sdk_dir / "go.sum").exists():
+                shutil.copy2(go_sdk_dir / "go.sum", go_dir / "go.sum")
+        else:
+            go_mod_name = "github.com/ThreadifyDev/go-sdk"
+            (go_dir / "go.mod").write_text("module e2eparity\n\ngo 1.24\n", encoding="utf-8")
         (go_dir / "main.go").write_text(
             _GO_STEP_MAIN.replace("github.com/threadify/sdk-go", go_mod_name),
             encoding="utf-8",
         )
-        # Copy go.sum from go_sdk_dir so transitive deps resolve cleanly without network.
-        if (go_sdk_dir / "go.sum").exists():
-            shutil.copy2(go_sdk_dir / "go.sum", go_dir / "go.sum")
+        if not has_local_go:
+            go_get = subprocess.run(
+                ["go", "get", f"{go_mod_name}@latest"],
+                cwd=str(go_dir),
+                env=shared_env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            assert go_get.returncode == 0, f"go get {go_mod_name}@latest failed:\n{go_get.stdout}\n{go_get.stderr}"
         go_proc = subprocess.run(
             ["go", "run", "-mod=mod", "."],
             cwd=str(go_dir),
@@ -177,6 +192,27 @@ def verify_sdk_parity(
         if thread_id:
             admin.delete_threads([thread_id], include_running=True)
         shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _ensure_published_js_sdk() -> Path:
+    cache_dir = Path(tempfile.gettempdir()) / "threadify-e2e-js-sdk"
+    entry = cache_dir / "node_modules" / "@threadify" / "sdk" / "src" / "index.js"
+    if entry.exists():
+        return entry
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    pkg = cache_dir / "package.json"
+    if not pkg.exists():
+        pkg.write_text('{"name":"threadify-e2e-js-sdk","private":true,"type":"module"}\n', encoding="utf-8")
+    proc = subprocess.run(
+        ["npm", "install", "--no-audit", "--no-fund", "@threadify/sdk@latest"],
+        cwd=str(cache_dir),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, f"npm install @threadify/sdk@latest failed:\n{proc.stdout}\n{proc.stderr}"
+    assert entry.exists(), f"Expected @threadify/sdk entry at {entry}"
+    return entry
 
 
 def _read_go_module(go_mod: Path) -> str:

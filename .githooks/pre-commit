@@ -13,6 +13,12 @@ if [[ -d "$repo_root/threadify-sdk" && -d "$repo_root/threadify-sdk-python" && -
         threadify-go/skills/sdk-guidance/references/types-go.txt
 fi
 
+# Regenerate openapi.yml whenever Engine files are staged, and stage any changes.
+if [[ -n "$(git -C "$repo_root" diff --cached --name-only -- threadify-go/ || true)" ]]; then
+    (cd "$repo_root/threadify-go" && go generate ./internal/openapi)
+    git -C "$repo_root" add -- openapi.yml
+fi
+
 # Run the real-world MCP + live workflow E2E suite whenever Engine, skills,
 # agent, or E2E harness files are staged.
 # - Default mode: `engine` (~30s, zero LLM cost: MCP 2026-07-28 + 7 focused Engine suites + live gRPC workflow & unhappy paths)
@@ -28,16 +34,8 @@ if [[ "${THREADIFY_SKIP_E2E:-0}" != "1" ]]; then
 
     if [[ -n "$staged_relevant" && -f "$repo_root/e2e/workflow-eval/run_e2e.py" ]]; then
         e2e_mode="${THREADIFY_PRECOMMIT_E2E_MODE:-engine}"
-        engine_url=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from mcp_client import load_cli_auth; print(load_cli_auth()[0])' "$repo_root/e2e/workflow-eval" 2>/dev/null || echo "${E2E_ENGINE_URL:-${THREADIFY_ENGINE_URL:-http://localhost:8080}}")
-        engine_url="${engine_url%/}"
-
-        if ! curl -sf --max-time 2 "${engine_url}/health" >/dev/null 2>&1; then
-            echo "[pre-commit] Local Threadify Engine is not reachable at ${engine_url}/health." >&2
-            echo "[pre-commit] Start the Engine to run e2e-${e2e_mode}, or commit with THREADIFY_SKIP_E2E=1." >&2
-            exit 1
-        fi
-
-        echo "[pre-commit] Running e2e-${e2e_mode} against ${engine_url}..."
-        python3 "$repo_root/e2e/workflow-eval/run_e2e.py" --mode "$e2e_mode"
+        echo "[pre-commit] Compiling fresh threadify-engine and running e2e-${e2e_mode}..."
+        THREADIFY_E2E_RUN=1 THREADIFY_E2E_MODE="$e2e_mode" \
+            go test -C "$repo_root/threadify-go" ./cmd/server -run '^TestEngineWorkflowAndContractE2E$' -count=1 -timeout=5m
     fi
 fi

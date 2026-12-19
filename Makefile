@@ -64,4 +64,4 @@ e2e-workflow:
 	@python3 e2e/workflow-eval/run_e2e.py --mode workflow $(E2E_FLAGS)
 
 e2e-engine:
-	@python3 e2e/workflow-eval/run_e2e.py --mode engine $(E2E_FLAGS)
+	@THREADIFY_E2E_RUN=1 go test -C threadify-go -v ./cmd/server -run '^TestEngineWorkflowAndContractE2E$$' -count=1 -timeout=10m

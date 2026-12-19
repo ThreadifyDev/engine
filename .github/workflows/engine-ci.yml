@@ -15,6 +15,7 @@ on:
       - 'install.sh'
       - 'web/**'
       - 'threadify-agent/**'
+      - 'e2e/workflow-eval/**'
       - 'examples/order-fulfillment-jobs/**'
       - '.nvmrc'
   # Main/tag pushes are validated by Engine release through this same workflow.
@@ -341,14 +342,14 @@ jobs:
             --entrypoint "/data/agent/$runtime_sha/python/bin/python3.12" \
             ghcr.io/threadifydev/engine:v0.0.0-amd64 \
             -I /runtime-smoke.py "/data/agent/$runtime_sha/packages"
-      - name: Check out the CLI for Fused integration testing
+      - name: Check out the CLI for E2E testing
         uses: actions/checkout@v7
         with:
           repository: ThreadifyDev/cli
-          ref: d37f46274d50cf66745da38e4d0fa5613861c62a
+          ref: e22fbb47aeb70f2a4d8729ae3c440355ce1dc75f # v0.10.0
           path: threadify-cli
           persist-credentials: false
-      - name: Build the Fused test CLI
+      - name: Build the E2E test CLI
         working-directory: threadify-cli
         run: go build -o "$RUNNER_TEMP/threadify-cli" ./cmd/threadify-cli
       - name: Test Fused OAuth and signed webhook delivery
@@ -362,3 +363,56 @@ jobs:
           test -x "$THREADIFY_E2E_CLI_BINARY"
           go test -v ./cmd/server -run '^TestFusedIntegrationEndToEnd$' -count=1 -timeout=5m | tee "$RUNNER_TEMP/fused-e2e.log"
           grep -q '^--- PASS: TestFusedIntegrationEndToEnd ' "$RUNNER_TEMP/fused-e2e.log"
+
+  # Runs in parallel with dashboard, agent-runtime, and validate so it adds zero wall-clock time.
+  e2e:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: threadify_e2e
+          POSTGRES_PASSWORD: threadify_e2e
+          POSTGRES_DB: threadify_e2e
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U threadify_e2e"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-engine-go
+      - uses: ./.github/actions/setup-private-core
+        with:
+          deploy-key: ${{ secrets.FUSED_OPEN_CORE_DEPLOY_KEY }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.11.7'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Check out the CLI for E2E testing
+        uses: actions/checkout@v7
+        with:
+          repository: ThreadifyDev/cli
+          ref: e22fbb47aeb70f2a4d8729ae3c440355ce1dc75f # v0.10.0
+          path: threadify-cli
+          persist-credentials: false
+      - name: Build the E2E test CLI
+        working-directory: threadify-cli
+        run: go build -o "$RUNNER_TEMP/threadify-cli" ./cmd/threadify-cli
+      - name: Test Engine contracts, MCP protocol, and live workflow E2E
+        working-directory: threadify-go
+        env:
+          THREADIFY_E2E_RUN: '1'
+          THREADIFY_E2E_CLI_BINARY: ${{ runner.temp }}/threadify-cli
+          THREADIFY_E2E_POSTGRES_URL: postgres://threadify_e2e:threadify_e2e@127.0.0.1:5432/threadify_e2e?sslmode=disable
+        shell: bash
+        run: |
+          command -v psql >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+          go test -v ./cmd/server -run '^TestEngineWorkflowAndContractE2E$' -count=1 -timeout=10m | tee "$RUNNER_TEMP/engine-e2e.log"
+          grep -q '^--- PASS: TestEngineWorkflowAndContractE2E ' "$RUNNER_TEMP/engine-e2e.log"
