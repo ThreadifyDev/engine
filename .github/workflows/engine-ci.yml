@@ -414,5 +414,8 @@ jobs:
         shell: bash
         run: |
           command -v psql >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+          mkdir -p internal/agentbundle/assets
+          printf '{}\n' > internal/agentbundle/assets/runtimes.json
+          : > internal/agentbundle/assets/agent-linux-amd64.tar.gz
           go test -v ./cmd/server -run '^TestEngineWorkflowAndContractE2E$' -count=1 -timeout=10m | tee "$RUNNER_TEMP/engine-e2e.log"
           grep -q '^--- PASS: TestEngineWorkflowAndContractE2E ' "$RUNNER_TEMP/engine-e2e.log"
