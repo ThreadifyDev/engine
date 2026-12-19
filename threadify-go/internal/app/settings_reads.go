@@ -333,22 +333,6 @@ func (s *settingsReads) BillingPlan(ctx context.Context) (any, error) {
 	return out, nil
 }
 
-func (s *settingsReads) EntityProfileView(ctx context.Context, typeID string) (any, error) {
-	who, err := callerFrom(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.mgmt.profileView.View(ctx, who.userID, who.companyID, who.roles, typeID)
-}
-
-func (s *settingsReads) EntityProfileTypes(ctx context.Context) (any, error) {
-	who, err := s.permitted(ctx, "entity_profile_type.read")
-	if err != nil {
-		return nil, err
-	}
-	return s.mgmt.profile.ProfileTypes(ctx, who.companyID)
-}
-
 // AgentStatus is for the dashboard, so integration API keys don't get it.
 func (s *settingsReads) AgentStatus(ctx context.Context) (any, error) {
 	if err := oauthDenied(ctx); err != nil {

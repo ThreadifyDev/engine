@@ -1036,6 +1036,78 @@ paths:
           description: Success
         "401":
           description: Unauthorized or insufficient permissions
+  /v1/profiles/{slug}/entities:
+    get:
+      tags:
+        - Entity Profiles
+      summary: List materialized entities and sectioned profile data for ETL export
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      responses:
+        "200":
+          description: Success
+        "401":
+          description: Unauthorized or insufficient permissions
+  /v1/profiles/{slug}/entities/{refValue}:
+    get:
+      tags:
+        - Entity Profiles
+      summary: Evaluate sectioned profile data for one entity
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: refValue
+          in: path
+          required: true
+          schema:
+            type: string
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      responses:
+        "200":
+          description: Success
+        "401":
+          description: Unauthorized or insufficient permissions
+  /v1/profiles/{slug}/entities/{refValue}/sections/{section}:
+    get:
+      tags:
+        - Entity Profiles
+      summary: Evaluate a single named section of profile data for one entity
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: refValue
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: section
+          in: path
+          required: true
+          schema:
+            type: string
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      responses:
+        "200":
+          description: Success
+        "401":
+          description: Unauthorized or insufficient permissions
   /v1/profiles/{slug}/versions/{version}/status:
     post:
       tags:

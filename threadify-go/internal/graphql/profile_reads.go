@@ -87,6 +87,21 @@ func toGraphProfileDefinition(d service.ProfileDefinitionDTO) *generated.Profile
 	}
 }
 
+func toGraphProfileMetricDef(m service.ProfileMetricDefDTO) *generated.ProfileMetricDef {
+	var queryAst any
+	if len(m.QueryAst) > 0 {
+		queryAst = json.RawMessage(m.QueryAst)
+	}
+	return &generated.ProfileMetricDef{
+		Key:         m.Key,
+		Section:     nonEmptyPtr(m.Section),
+		Label:       m.Label,
+		Description: nonEmptyPtr(m.Description),
+		Unit:        nonEmptyPtr(m.Unit),
+		QueryAst:    queryAst,
+	}
+}
+
 func toGraphProfileVersion(v service.ProfileDefinitionVersionDTO) *generated.ProfileDefinitionVersion {
 	refs := append([]string{}, v.Refs...)
 	if refs == nil {
@@ -94,15 +109,19 @@ func toGraphProfileVersion(v service.ProfileDefinitionVersionDTO) *generated.Pro
 	}
 	metrics := make([]*generated.ProfileMetricDef, 0, len(v.Metrics))
 	for _, m := range v.Metrics {
-		var queryAst any
-		if len(m.QueryAst) > 0 {
-			queryAst = json.RawMessage(m.QueryAst)
+		metrics = append(metrics, toGraphProfileMetricDef(m))
+	}
+	sections := make([]*generated.ProfileSectionDef, 0, len(v.Sections))
+	for _, sec := range v.Sections {
+		fields := make([]*generated.ProfileMetricDef, 0, len(sec.Fields))
+		for _, f := range sec.Fields {
+			fields = append(fields, toGraphProfileMetricDef(f))
 		}
-		metrics = append(metrics, &generated.ProfileMetricDef{
-			Key:      m.Key,
-			Label:    m.Label,
-			Unit:     nonEmptyPtr(m.Unit),
-			QueryAst: queryAst,
+		sections = append(sections, &generated.ProfileSectionDef{
+			Key:         sec.Key,
+			Label:       sec.Label,
+			Description: nonEmptyPtr(sec.Description),
+			Fields:      fields,
 		})
 	}
 	var overview any
@@ -120,6 +139,7 @@ func toGraphProfileVersion(v service.ProfileDefinitionVersionDTO) *generated.Pro
 		Compiled:    v.Compiled,
 		ContentHash: v.ContentHash,
 		Refs:        refs,
+		Sections:    sections,
 		Metrics:     metrics,
 		Overview:    overview,
 		CreatedAt:   v.CreatedAt,
@@ -401,6 +421,113 @@ func (r *queryResolver) resolveProfileValues(ctx context.Context, input generate
 		ProfileID: snap.ProfileID, Slug: snap.Slug, Version: snap.Version, TeamID: snap.TeamID,
 		RefKeys: refKeys, RefValue: snap.RefValue, AsOf: formatNanoTime(snap.AsOf), Values: vals,
 	}, nil
+}
+
+func toGraphProfileDataPayload(res service.ProfileDataResponse) *generated.ProfileDataPayload {
+	secs := make([]*generated.ProfileSectionData, 0, len(res.SectionOrder))
+	for _, s := range res.SectionOrder {
+		secs = append(secs, &generated.ProfileSectionData{
+			Key:         s.Key,
+			Label:       s.Label,
+			Description: nonEmptyPtr(s.Description),
+			Data:        s.Data,
+		})
+	}
+	refs := append([]string{}, res.Profile.Refs...)
+	if refs == nil {
+		refs = []string{}
+	}
+	return &generated.ProfileDataPayload{
+		Slug:         res.Profile.Slug,
+		Name:         res.Profile.Name,
+		Version:      res.Profile.Version,
+		Refs:         refs,
+		RefValue:     res.Entity.Ref,
+		EntityID:     nonEmptyPtr(res.Entity.ID),
+		EntityName:   nonEmptyPtr(res.Entity.Name),
+		CreatedAt:    nonEmptyPtr(res.Entity.CreatedAt),
+		LastActiveAt: nonEmptyPtr(res.Entity.LastActiveAt),
+		Range:        res.Range,
+		EvaluatedAt:  res.EvaluatedAt,
+		Sections:     secs,
+		Data:         res.Data,
+	}
+}
+
+func (r *queryResolver) resolveProfileData(
+	ctx context.Context,
+	slug, refValue string,
+	sections []string,
+	rangeArg *string,
+	version *int,
+) (*generated.ProfileDataPayload, error) {
+	companyID, err := r.profileReader(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	rangeVal := ""
+	if rangeArg != nil {
+		rangeVal = *rangeArg
+	}
+	status, body := r.profileCode.GetProfileData(ctx, companyID, service.ProfileDataRequest{
+		Slug:     slug,
+		RefValue: refValue,
+		Sections: sections,
+		Range:    rangeVal,
+		Version:  version,
+	})
+	if status != 200 {
+		return nil, rulebookError(status, body)
+	}
+	res, ok := body.(service.ProfileDataResponse)
+	if !ok {
+		return nil, gqlerror.Errorf("Failed to evaluate profile data")
+	}
+	return toGraphProfileDataPayload(res), nil
+}
+
+func (r *entityProfileResolver) lookupEntityProfileSlug(ctx context.Context, profileTypeID string) string {
+	if r.entityProfileTypeRepo == nil || profileTypeID == "" {
+		return ""
+	}
+	pt, err := r.entityProfileTypeRepo.GetProfileTypeByID(ctx, profileTypeID)
+	if err != nil || pt == nil {
+		return ""
+	}
+	return pt.Slug
+}
+
+func (r *entityProfileResolver) resolveEntityProfileData(
+	ctx context.Context,
+	obj *generated.EntityProfile,
+	sections []string,
+	rangeArg *string,
+) (*generated.ProfileDataPayload, error) {
+	if obj == nil || r.profileCode == nil {
+		return nil, nil
+	}
+	companyID, err := r.profileReader(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	slug := r.lookupEntityProfileSlug(ctx, obj.ProfileTypeID)
+	if slug == "" {
+		return nil, nil
+	}
+	status, body := r.profileCode.GetProfileData(ctx, companyID, service.ProfileDataRequest{
+		Slug:     slug,
+		RefValue: obj.RefKey,
+		Sections: sections,
+		Range:    derefString(rangeArg),
+	})
+	if status != 200 {
+		return nil, rulebookError(status, body)
+	}
+	res, ok := body.(service.ProfileDataResponse)
+	if !ok {
+		return nil, nil
+	}
+	return toGraphProfileDataPayload(res), nil
 }
 
 func (r *threadResolver) resolveThreadProfileDecisions(ctx context.Context, threadID string) ([]*generated.ProfileDecision, error) {

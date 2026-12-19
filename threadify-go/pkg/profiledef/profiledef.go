@@ -53,18 +53,54 @@ type Manifest struct {
 	Name        string        `json:"name"`
 	Description string        `json:"description,omitempty"`
 	Refs        []string      `json:"refs"`
+	Sections    []SectionSpec `json:"sections,omitempty"`
 	Metrics     []MetricSpec  `json:"metrics"`
 	Overview    *OverviewSpec `json:"overview,omitempty"`
 }
 
-// MetricSpec describes a single custom metric declared on a profile.
+// SectionSpec groups related execution-backed fields and metrics under a stable
+// API-addressable section key.
+type SectionSpec struct {
+	Key         string       `json:"key"`
+	Label       string       `json:"label"`
+	Description string       `json:"description,omitempty"`
+	Fields      []MetricSpec `json:"fields"`
+}
+
+// MetricSpec describes a single custom field or metric declared on a profile.
 // Query holds the raw canonical Query AST JSON (parsed by shared/metricbuilder).
 type MetricSpec struct {
 	Key         string          `json:"key"`
+	Section     string          `json:"section,omitempty"`
 	Label       string          `json:"label"`
 	Description string          `json:"description,omitempty"`
 	Unit        string          `json:"unit,omitempty"`
 	Query       json.RawMessage `json:"query,omitempty"`
+}
+
+// EffectiveSections returns the ordered sections for this manifest. Any flat
+// top-level metrics not assigned to a section are grouped under a "default"
+// section so API and UI consumers always work with a uniform sectioned shape.
+func (m *Manifest) EffectiveSections() []SectionSpec {
+	if m == nil {
+		return nil
+	}
+	out := make([]SectionSpec, 0, len(m.Sections)+1)
+	out = append(out, m.Sections...)
+	var unsectioned []MetricSpec
+	for _, metric := range m.Metrics {
+		if metric.Section == "" {
+			unsectioned = append(unsectioned, metric)
+		}
+	}
+	if len(unsectioned) > 0 {
+		out = append(out, SectionSpec{
+			Key:    "default",
+			Label:  "Metrics",
+			Fields: unsectioned,
+		})
+	}
+	return out
 }
 
 // OverviewSpec describes the Overview layout declared via `view(...)`.
@@ -79,11 +115,14 @@ type OverviewSpec struct {
 
 // OverviewBlockSpec describes one block inside an Overview layout.
 type OverviewBlockSpec struct {
-	ID        string `json:"id"`
-	Source    string `json:"source"`
-	Title     string `json:"title"`
-	MetricKey string `json:"metricKey,omitempty"`
-	Display   string `json:"display,omitempty"`
+	ID        string   `json:"id"`
+	Source    string   `json:"source"`
+	Title     string   `json:"title"`
+	MetricKey string   `json:"metricKey,omitempty"`
+	Display   string   `json:"display,omitempty"`
+	Accent    string   `json:"accent,omitempty"`
+	Width     string   `json:"width,omitempty"`
+	Goal      *float64 `json:"goal,omitempty"`
 }
 
 var (

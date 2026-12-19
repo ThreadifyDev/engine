@@ -67,7 +67,7 @@ module.exports.default = webhook("stripe-charges", {
 	require.Equal(t, "ch_999", out.Refs["stripe_charge_id"])
 }
 
-func TestWebhookRejectsWildcardsAndClientSideEventDropping(t *testing.T) {
+func TestWebhookRejectsWildcardsAndSilentDrops(t *testing.T) {
 	_, err := Compile(`
 const { webhook } = require("@threadify/webhooks");
 module.exports.default = webhook("wildcard-bad", {
@@ -94,7 +94,29 @@ module.exports.default = webhook("null-return-bad", {
 		Event:   "pull_request.closed",
 	})
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "client-side event dropping is not allowed")
+	require.Contains(t, err.Error(), `{ skip: "why" }`)
+}
+
+func TestWebhookSkipNeedsAReasonAndNoStep(t *testing.T) {
+	run := func(result string) (*StepOutput, error) {
+		h, err := Compile(`
+const { webhook } = require("@threadify/webhooks");
+module.exports.default = webhook("skips", { on: ["okta.user.activated"], handle() { return `+result+`; } });
+`, DefaultLimits)
+		require.NoError(t, err)
+		return h.Execute(context.Background(), EventInput{ID: "e1", Name: "okta.user.activated", Service: "okta", Event: "user.activated"})
+	}
+	out, err := run(`{ skip: "  not an admin " }`)
+	require.NoError(t, err)
+	require.Equal(t, "not an admin", out.Skip)
+	require.Empty(t, out.Step)
+
+	for _, bad := range []string{`{ skip: "" }`, `{ skip: true }`, `{ skip: "x", step: "y" }`, `undefined`} {
+		_, err := run(bad)
+		require.Error(t, err, bad)
+	}
+	_, err = run(`{ step: "s", thread: { ref: "workspace_id", value: "" } }`)
+	require.ErrorContains(t, err, "thread.value is empty")
 }
 
 func TestGenerateWebhookEventsDTSWithOpenAPISchemas(t *testing.T) {

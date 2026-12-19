@@ -36,11 +36,11 @@ export default rulebook("refunds", [buildRule("Approval first", {before: "refund
 		require.Equal(t, []any{"refund"}, rule["before"])
 	})
 	t.Run("profile carries actual layout and metric keys", func(t *testing.T) {
-		w := preview("profile", `import {profile, query, agg, view} from "@threadify/profiles";
-export default profile("customers", {name:"Customers", refs:["customer_id"], metrics:{volume:{label:"Volume",query:query.threads().select({value:agg.count()})}}, overview:view({title:"Health",range:"30d",blocks:[{metric:"volume",display:"card"},{source:"deliveryTrendChart",title:"Outcomes"}]})});`)
+		w := preview("profile", `import {profile, section, query, agg, view} from "@threadify/profiles";
+export default profile("customers", {name:"Customers", refs:["customer_id"], sections:{activity:section({label:"Activity",fields:{volume:{label:"Volume",query:query.threads().select({value:agg.count()})}}})}, overview:view({title:"Customer summary",range:"30d",blocks:[{field:"volume",display:"stat"},{source:"details",title:"Entity details"}]})});`)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		require.Contains(t, w.Body.String(), `"metricKey":"volume"`)
-		require.Contains(t, w.Body.String(), `"source":"deliveryTrendChart"`)
+		require.Contains(t, w.Body.String(), `"source":"details"`)
 		require.NotContains(t, w.Body.String(), "companyId")
 	})
 	t.Run("invalid and unsafe definitions fail", func(t *testing.T) {

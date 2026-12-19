@@ -460,3 +460,48 @@ module.exports.default = webhook("stripe-charges", {
 	require.NoError(t, err)
 	require.Empty(t, subs)
 }
+
+func TestCodeWebhookSkipRecordsNothingAndIsNotRetried(t *testing.T) {
+	whSvc := NewWebhookService(newMemWebhookStore(), nil)
+	fusedStore := newMemFusedStore()
+	fusedSvc := NewFusedService(fusedStore, NewFusedCipher([]byte("test-32-byte-master-key-material")), nil, "http://127.0.0.1:8080", nil)
+	fusedSvc.SetWebhookService(whSvc)
+	writer := newMemThreadWriter()
+	ctx := context.Background()
+
+	compiled := `
+const { webhook } = require("@threadify/webhooks");
+module.exports.default = webhook("okta-sso", {
+  on: ["okta.user.activated"],
+  handle(event) {
+    if (!event.body.admin) return { skip: "not an admin" };
+    return { thread: { key: "workspace:acme" }, step: "sso_configured" };
+  },
+});
+`
+	code, resp := whSvc.TestWebhook(ctx, "comp-1", TestWebhookRequest{Compiled: compiled, Payload: map[string]any{}})
+	require.Equal(t, http.StatusOK, code)
+	require.Nil(t, resp.(map[string]any)["threadResolution"].(*WebhookThreadResolution))
+
+	code, _ = whSvc.SyncWebhook(ctx, "comp-1", "user-1", SyncWebhookRequest{Source: "// ts", Compiled: compiled, Publish: true})
+	require.Equal(t, http.StatusOK, code)
+	team, err := fusedStore.ResolveTeam(ctx, "comp-1", "")
+	require.NoError(t, err)
+	ingest := func(id string, body map[string]any) *FusedWebhookIngestResult {
+		t.Helper()
+		res, err := fusedSvc.IngestWebhookEvent(ctx, writer, team, id, "okta", "user.activated", "grpc", map[string]any{"body": body})
+		require.NoError(t, err)
+		return res
+	}
+
+	res := ingest("d1", map[string]any{})
+	require.Equal(t, []SkippedWebhook{{Handler: "okta-sso", Reason: "not an admin"}}, res.Skipped)
+	require.Empty(t, res.ThreadIDs)
+	require.Empty(t, writer.events)
+	require.Empty(t, writer.threads)
+	require.True(t, ingest("d1", map[string]any{}).Duplicate, "a skipped delivery counts as handled")
+
+	res = ingest("d2", map[string]any{"admin": true})
+	require.Empty(t, res.Skipped)
+	require.Len(t, writer.events, 1)
+}

@@ -199,8 +199,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 }
 
 func newWriterApp(ctx context.Context, cfg *config.Config, inf *infra, logger *zap.Logger) (*App, error) {
-	metricsRepo := postgres.NewMetricsRepository(inf.db.Pool, logger)
-	if err := startPersistence(ctx, cfg, inf, metricsRepo, logger); err != nil {
+	if err := startPersistence(ctx, cfg, inf, logger); err != nil {
 		return nil, err
 	}
 	router := gin.New()
@@ -220,7 +219,7 @@ func newEngineApp(ctx context.Context, cfg *config.Config, inf *infra, licensed 
 		return nil, err
 	}
 	if cfg.RuntimeMode != "engine" && cfg.Archiver.Enabled {
-		if err := startPersistence(ctx, cfg, inf, repos.metrics, logger); err != nil {
+		if err := startPersistence(ctx, cfg, inf, logger); err != nil {
 			return nil, err
 		}
 	}
@@ -310,8 +309,8 @@ func initAgentWithSettings(
 	return agent, aiDefaults
 }
 
-func startPersistence(ctx context.Context, cfg *config.Config, inf *infra, metrics archiver.MetricsInvalidator, logger *zap.Logger) error {
-	runtime, err := archiver.NewRuntime(inf.natsPool.GetClient().JetStream(), inf.db.Pool, metrics, cfg, logger, true)
+func startPersistence(ctx context.Context, cfg *config.Config, inf *infra, logger *zap.Logger) error {
+	runtime, err := archiver.NewRuntime(inf.natsPool.GetClient().JetStream(), inf.db.Pool, cfg, logger, true)
 	if err != nil {
 		return fmt.Errorf("initialize persistence: %w", err)
 	}
@@ -860,14 +859,18 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	v1.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
 	mountRulebookRoutes(v1, hdlrs, svcs.rbacLoader, svcs.plan, logger)
 	mountManagementRoutes(v1, mgmt, inf, svcs.rbacLoader)
-	mountTeamRoutes(v1, inf, svcs, repos.metrics, svcs.rbacLoader)
-	mountThreadManagementRoutes(v1, repos.thread, svcs.thread, repos.metrics, svcs.rbacLoader, logger)
+	mountTeamRoutes(v1, inf, svcs, svcs.rbacLoader)
+	mountThreadManagementRoutes(v1, repos.thread, svcs.thread, svcs.rbacLoader, logger)
 	v1.PUT("/entity-profiles", middleware.CreditUsageMiddleware(svcs.plan, logger),
 		middleware.RulebookRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update"),
 		handlers.PutProfile(repos.entityProfile))
 	if ph := hdlrs.profileCodeHandler; ph != nil {
 		profiles := v1.Group("/profiles")
+		profileReadGuard := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "entity_profile_type.read")
 		profileWriteGuard := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update")
+		profiles.GET("/:slug/entities", profileReadGuard, ph.ListProfileEntitiesData)
+		profiles.GET("/:slug/entities/:refValue", profileReadGuard, ph.GetProfileEntityData)
+		profiles.GET("/:slug/entities/:refValue/sections/:section", profileReadGuard, ph.GetProfileEntitySectionData)
 		profiles.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), profileWriteGuard, ph.SyncProfile)
 		profiles.POST("/:slug/versions/:version/status", profileWriteGuard, ph.TransitionStatus)
 	}

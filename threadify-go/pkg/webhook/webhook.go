@@ -86,8 +86,10 @@ type ThreadTarget struct {
 	Label    string `json:"label,omitempty"`
 }
 
-// StepOutput is the validated step contribution returned by `handle(event)`.
+// StepOutput is the validated result returned by `handle(event)`: a step to record,
+// or a Skip reason when the handler chose to ignore the event.
 type StepOutput struct {
+	Skip               string            `json:"skip,omitempty"`
 	Step               string            `json:"step"`
 	Status             string            `json:"status"`
 	Thread             ThreadTarget      `json:"thread"`

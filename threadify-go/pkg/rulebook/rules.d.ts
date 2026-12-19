@@ -12,7 +12,7 @@ declare module "@threadify/rules" {
   export interface Step {
     readonly idempotencyKey?: string;
     readonly name: string;
-    /** e.g. "success", "failed", "in_progress". */
+    /** "success", "failed" (explicit ctx.failed/step.Failed), "error" (thrown exception / returned Go error), or "in_progress". */
     readonly status: string;
     readonly context: Readonly<Record<string, Json>>;
     /**
@@ -203,7 +203,11 @@ declare module "@threadify/rules" {
     | {
         /** Start the timer when this step (or any of these steps) lands. Omit to measure from thread start. */
         readonly step?: string | string[];
-        /** Step status that starts the timer (defaults to "success"; use "*" for any status). */
+        /**
+         * Step status that starts the timer (defaults to "success"; use "*" for any status).
+         * Note: "failed" matches explicit ctx.failed()/step.Failed() rejections only; returned Go errors
+         * and thrown exceptions record "error". Use "*" and inspect step.status in check() to catch both.
+         */
         readonly status?: string;
         /** How long to wait before running `check`, e.g. "30s", "15m", "2h", "1d". */
         readonly wait: Duration;

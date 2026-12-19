@@ -167,8 +167,6 @@ module.exports = profile("customers", {
     range: "30d",
     columns: 2,
     blocks: [
-      { source: "totalDeliveries", title: "Total deliveries" },
-      { source: "completedSuccessfully" },
       { metric: "daily_refund_volume", display: "line" },
       { metric: "thread_health", display: "table", title: "Rulebooks", id: "rulebooks_tbl" },
       { metric: "violation_breakdown", display: "bar" },
@@ -290,32 +288,29 @@ module.exports = profile("customers", {
 	if ov.SchemaVersion != 1 || ov.Title != "Customer Overview" || ov.Description != "Primary health view" || ov.Range != "30d" || ov.Columns != 2 {
 		t.Fatalf("overview metadata = %+v", ov)
 	}
-	if len(ov.Blocks) != 7 {
-		t.Fatalf("want 7 overview blocks, got %d", len(ov.Blocks))
+	if len(ov.Blocks) != 5 {
+		t.Fatalf("want 5 overview blocks, got %d", len(ov.Blocks))
 	}
-	if ov.Blocks[0] != (OverviewBlockSpec{ID: "totalDeliveries", Source: "totalDeliveries", Title: "Total deliveries"}) {
-		t.Fatalf("block 0 = %+v", ov.Blocks[0])
-	}
-	if ov.Blocks[1] != (OverviewBlockSpec{ID: "completedSuccessfully", Source: "completedSuccessfully", Title: "Completed successfully"}) {
-		t.Fatalf("block 1 = %+v", ov.Blocks[1])
-	}
-	if ov.Blocks[2] != (OverviewBlockSpec{
+	if ov.Blocks[0] != (OverviewBlockSpec{
 		ID:        "metric_daily_refund_volume",
 		Source:    "configuredMetric",
 		MetricKey: "daily_refund_volume",
 		Title:     "Daily refund volume (USD)",
 		Display:   "line",
 	}) {
-		t.Fatalf("block 2 = %+v", ov.Blocks[2])
+		t.Fatalf("block 0 = %+v", ov.Blocks[0])
 	}
-	if ov.Blocks[3] != (OverviewBlockSpec{
+	if ov.Blocks[1] != (OverviewBlockSpec{
 		ID:        "rulebooks_tbl",
 		Source:    "configuredMetric",
 		MetricKey: "thread_health",
 		Title:     "Rulebooks",
 		Display:   "table",
 	}) {
-		t.Fatalf("block 3 = %+v", ov.Blocks[3])
+		t.Fatalf("block 1 = %+v", ov.Blocks[1])
+	}
+	if ov.Blocks[4] != (OverviewBlockSpec{ID: "details", Source: "details", Title: "Profile details"}) {
+		t.Fatalf("block 4 = %+v", ov.Blocks[4])
 	}
 }
 
@@ -448,8 +443,14 @@ const q = query.threads().select({ value: agg.count() });
 		"bad metric display":       baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ metric: "m1", display: "pie" }] }) });`,
 		"duplicate builtin source": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", id: "d1" }, { source: "details", id: "d2" }] }) });`,
 		"duplicate metric binding": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ metric: "m1", display: "card", id: "b1" }, { metric: "m1", display: "line", id: "b2" }] }) });`,
-		"duplicate block id":       baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", id: "same" }, { source: "totalDeliveries", id: "same" }] }) });`,
+		"duplicate block id":       baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ source: "details", id: "same" }, { metric: "m1", display: "card", id: "same" }] }) });`,
 		"invalid block id":         baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", id: "bad id!" }] }) });`,
+		"bad accent":               baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", accent: "#f00" }] }) });`,
+		"bad width":                baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", width: "half" }] }) });`,
+		"goal on builtin":          baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", goal: 5 }] }) });`,
+		"goal outside gauge":       baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ metric: "m1", display: "stat", goal: 5 }] }) });`,
+		"gauge without goal":       baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ metric: "m1", display: "gauge" }] }) });`,
+		"negative goal":            baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ metric: "m1", display: "gauge", goal: -1 }] }) });`,
 	}
 
 	for name, code := range cases {
@@ -459,6 +460,22 @@ const q = query.threads().select({ value: agg.count() });
 				t.Fatalf("want ErrInvalidProfile, got %v", err)
 			}
 		})
+	}
+}
+
+func TestCompileOverviewPresentationOptions(t *testing.T) {
+	m := compileOK(t, `const { profile, query, agg, view } = require("@threadify/profiles");
+const q = query.threads().select({ value: agg.count() });
+module.exports = profile("a", { name: "A", refs: ["r"],
+  metrics: { orders: { label: "Orders", query: q }, on_time: { label: "On time", unit: "%", query: q } },
+  overview: view({ title: "T", range: "30d", blocks: [
+    { source: "details", accent: "purple" },
+    { metric: "orders", display: "gauge", goal: 500, width: "wide" },
+    { metric: "on_time", display: "gauge" },
+  ] }) });`)
+	b := m.Overview.Blocks
+	if b[0].Accent != "purple" || b[1].Width != "wide" || b[1].Goal == nil || *b[1].Goal != 500 || b[2].Goal != nil {
+		t.Fatalf("presentation options not preserved: %+v", b)
 	}
 }
 
@@ -550,5 +567,105 @@ module.exports = profile("concurrent", {
 	close(errs)
 	for err := range errs {
 		t.Fatalf("concurrent Compile failed: %v", err)
+	}
+}
+
+func TestCompileSectionsAndViewFieldRef(t *testing.T) {
+	code := `
+const { profile, section, query, agg, col, view } = require("@threadify/profiles");
+
+module.exports = profile("customers", {
+  name: "Customers",
+  description: "Execution-backed customer profile",
+  refs: ["customer_id"],
+  sections: {
+    billing: section({
+      label: "Billing",
+      description: "Payments and refund history",
+      fields: {
+        refund_count: {
+          label: "Refunds",
+          query: query.steps("issue_refund").select({ count: agg.countDistinct(col.threadId) }),
+        },
+        latest_plan: {
+          label: "Current plan",
+          query: query.steps("subscription_updated")
+            .select({ plan: col.context("plan"), updatedAt: col.finishedAt })
+            .orderBy("updatedAt", "desc")
+            .limit(1),
+        },
+      },
+    }),
+    sla: {
+      label: "SLA",
+      fields: {
+        late_checks: {
+          label: "Late checks",
+          query: query.violations().select({ label: col.rule, value: agg.count() }).groupBy("label"),
+        },
+      },
+    },
+  },
+  overview: view({
+    title: "Customer overview",
+    range: "30d",
+    columns: 2,
+    blocks: [
+      { field: "refund_count", display: "stat" },
+      { metric: "late_checks", display: "bar" },
+    ],
+  }),
+});
+`
+	m := compileOK(t, code)
+	if len(m.Sections) != 2 {
+		t.Fatalf("want 2 sections, got %d", len(m.Sections))
+	}
+	if m.Sections[0].Key != "billing" || m.Sections[0].Label != "Billing" || len(m.Sections[0].Fields) != 2 {
+		t.Fatalf("unexpected billing section: %+v", m.Sections[0])
+	}
+	if m.Sections[1].Key != "sla" || len(m.Sections[1].Fields) != 1 {
+		t.Fatalf("unexpected sla section: %+v", m.Sections[1])
+	}
+	if len(m.Metrics) != 3 {
+		t.Fatalf("want 3 flattened metrics, got %d", len(m.Metrics))
+	}
+	if m.Metrics[0].Section != "billing" || m.Metrics[2].Section != "sla" {
+		t.Fatalf("section tags missing on flattened metrics: %+v", m.Metrics)
+	}
+	if m.Overview == nil || len(m.Overview.Blocks) != 2 || m.Overview.Blocks[0].MetricKey != "refund_count" {
+		t.Fatalf("overview block resolution failed: %+v", m.Overview)
+	}
+	if eff := m.EffectiveSections(); len(eff) != 2 {
+		t.Fatalf("want 2 effective sections, got %d", len(eff))
+	}
+
+	// Duplicate field across sections must fail.
+	dupCode := `
+const { profile, section, query, agg } = require("@threadify/profiles");
+module.exports = profile("dup", {
+  name: "Dup",
+  refs: ["id"],
+  sections: {
+    a: section({ label: "A", fields: { same: { label: "S", query: query.threads().select({ v: agg.count() }) } } }),
+    b: section({ label: "B", fields: { same: { label: "S2", query: query.threads().select({ v: agg.count() }) } } }),
+  },
+});`
+	if _, err := Compile(dupCode, DefaultLimits); err == nil || !strings.Contains(err.Error(), "duplicate field key") {
+		t.Fatalf("expected duplicate field key error, got %v", err)
+	}
+
+	// Uppercase section key must fail.
+	badKeyCode := `
+const { profile, section, query, agg } = require("@threadify/profiles");
+module.exports = profile("bad", {
+  name: "Bad",
+  refs: ["id"],
+  sections: {
+    Billing: section({ label: "B", fields: { c: { label: "C", query: query.threads().select({ v: agg.count() }) } } }),
+  },
+});`
+	if _, err := Compile(badKeyCode, DefaultLimits); err == nil || !strings.Contains(err.Error(), "section key") {
+		t.Fatalf("expected invalid section key error, got %v", err)
 	}
 }

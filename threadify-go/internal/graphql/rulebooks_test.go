@@ -528,33 +528,7 @@ func TestTeamRBACOAuthPreloadedTeamsAndProfileSecurity(t *testing.T) {
 	require.Len(t, gotTeams, 1)
 	require.Equal(t, "team-1", gotTeams[0].ID)
 
-	// 4. DeliveryHealth returns nil, nil (never fake score 55) on missing/mismatched/other-team profileType.
-	metricsRepo := postgres.NewMetricsRepository(nil, zap.NewNop())
-	r.metricsRepo = metricsRepo
-	r.entityProfileTypeRepo = &stubEntityProfileTypeRepo{err: sharedErrors.ErrEntityProfileTypeNotFound}
-	epr := &entityProfileResolver{r}
-
-	val, err := epr.DeliveryHealth(viewerCtx, &generated.EntityProfile{ID: "ep-1", CompanyID: "co-1", ProfileTypeID: "pt-missing"}, nil)
-	require.NoError(t, err)
-	require.Nil(t, val)
-	_, cached := metricsRepo.GetCachedEntityMetrics(viewerCtx, "ep-1", "7d", "delivery_health_v3_daily_outcomes_"+time.Now().UTC().Format("2006-01-02"))
-	require.False(t, cached, "missing profileType must never cache fake score 55")
-
-	// Cross-team preloaded profileType is also rejected cleanly.
-	val, err = epr.DeliveryHealth(viewerCtx, &generated.EntityProfile{
-		ID:        "ep-2",
-		CompanyID: "co-1",
-		ProfileType: &generated.EntityProfileType{
-			ID:        "pt-b",
-			CompanyID: "co-1",
-			Type:      []string{"customer_id"},
-			Team:      &generated.TeamRef{ID: "team-2"},
-		},
-	}, nil)
-	require.NoError(t, err)
-	require.Nil(t, val)
-
-	// 5. EntityProfileHistory fails closed when profileType is missing or belongs to another team.
+	// 4. EntityProfileHistory fails closed when profileType is missing or belongs to another team.
 	r.entityProfileRepo = &stubEntityProfileRepo{
 		profile: &shareddomain.EntityProfile{ID: "ep-1", CompanyID: "co-1", ProfileTypeID: "pt-b", RefKey: "cust-1"},
 		pType:   &shareddomain.EntityProfileType{ID: "pt-b", CompanyID: "co-1", TeamID: "team-2", Type: []string{"customer_id"}},

@@ -164,6 +164,7 @@ func TestNangoWebhookSignedDeliveryAndRetry(t *testing.T) {
 	compiled := `const { webhook } = require("@threadify/webhooks"); module.exports = webhook("nango-orders", {
  on: ["nango.forward"], handle(event) {
   if (event.body.payload.fail) throw new Error("retry me");
+  if (!event.body.payload.orderId) return { skip: "not an order" };
   return { thread: {ref: "order_id", value: event.body.payload.orderId}, step: "order_updated",
    context: {connection: event.body.connectionId, integration: event.body.providerConfigKey} };
  }});`
@@ -192,6 +193,12 @@ func TestNangoWebhookSignedDeliveryAndRetry(t *testing.T) {
 		code, _ = s.HandleWebhook(ctx, writer, "default", nangoSignature(bad, "webhook-key"), bad)
 		require.Equal(t, 500, code)
 	}
+	// One nango.forward stream carries every integration, so handlers skip what isn't theirs.
+	other := []byte(`{"type":"forward","providerConfigKey":"hubspot","payload":{"contactId":"c-1"}}`)
+	code, body = s.HandleWebhook(ctx, writer, "default", nangoSignature(other, "webhook-key"), other)
+	require.Equal(t, 200, code, body)
+	require.Equal(t, []SkippedWebhook{{Handler: "nango-orders", Reason: "not an order"}}, body.(*WebhookIngestResult).Skipped)
+	require.Len(t, writer.events, 1)
 	unknown := []byte(`{"type":"future_event"}`)
 	code, _ = s.HandleWebhook(ctx, writer, "default", nangoSignature(unknown, "webhook-key"), unknown)
 	require.Equal(t, 200, code)

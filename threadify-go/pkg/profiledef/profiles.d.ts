@@ -17,21 +17,23 @@ declare module "@threadify/profiles" {
   /** Supported time windows for an Overview view. */
   export type OverviewRange = "7d" | "30d" | "90d";
 
-  /** Supported visual presentations for a custom metric block in Overview. */
-  export type MetricDisplay = "card" | "table" | "line" | "bar";
+  /**
+   * Visual presentation for a custom metric block in Overview. Shapes come from the query:
+   * - one row: `card` (all fields), `stat` (headline), `gauge` (value against `goal`)
+   * - rows grouped by period: `line`, `bar`, or `stat` (latest value, change, sparkline)
+   * - rows grouped by category: `bar`, `donut` (share), `ranking` (sorted bars)
+   * - anything: `table`
+   */
+  export type MetricDisplay = "card" | "stat" | "gauge" | "line" | "bar" | "donut" | "ranking" | "table";
+
+  /** Optional colour for a block's icon and chart; defaults by source/display. */
+  export type OverviewAccent = "blue" | "green" | "red" | "yellow" | "purple" | "orange";
+
+  /** Optional block width: `wide` spans two cells, `full` the whole row. Defaults by display. */
+  export type OverviewWidth = "wide" | "full";
 
   /** Built-in Overview data sources provided by the Threadify Engine. */
-  export type BuiltInOverviewSource =
-    | "totalDeliveries"
-    | "completedSuccessfully"
-    | "validationViolations"
-    | "averageDeliveryTimeMs"
-    | "deliveryHealthScore"
-    | "details"
-    | "computedMetrics"
-    | "deliveryHealth"
-    | "deliveryTrendChart"
-    | "deliveryHealthChart";
+  export type BuiltInOverviewSource = "details";
 
   /** Boolean predicate node used in `.where(...)`, `.having(...)`, and `agg.rate(...)`. */
   export interface Predicate {
@@ -179,28 +181,74 @@ declare module "@threadify/profiles" {
     substeps(substepName?: string, stepName?: string): QueryBuilder;
   }
 
-  /** Custom metric defined by a typed Query AST. */
-  export interface MetricInput {
+  /** Custom field or metric extracted from entity-scoped threads via a typed Query AST. */
+  export interface FieldInput {
     readonly label: string;
     readonly description?: string;
     readonly unit?: string;
     readonly query: QueryBuilder;
   }
 
+  /** Alias for `FieldInput` kept for backward compatibility. */
+  export type MetricInput = FieldInput;
+
+  /** Named section grouping related execution-backed fields and metrics on an entity profile. */
+  export interface SectionInput<
+    F extends Record<string, FieldInput> = Record<string, FieldInput>
+  > {
+    /** Human-readable section title (1–100 characters). */
+    readonly label: string;
+    /** Optional summary (at most 500 characters). */
+    readonly description?: string;
+    /** 1–50 extracted fields or metrics keyed by a stable identifier. */
+    readonly fields: F;
+  }
+
+  /** Validated section definition returned by `section(...)`. */
+  export interface SectionDefinition<
+    F extends Record<string, FieldInput> = Record<string, FieldInput>
+  > extends SectionInput<F> {
+    readonly __threadifySection: true;
+  }
+
+  /** Extracts the union of field keys declared across all sections in a profile. */
+  export type SectionFieldKeys<S extends Record<string, SectionInput>> = {
+    [K in keyof S]: Extract<keyof S[K]["fields"], string>;
+  }[keyof S];
+
   /** Built-in Overview block backed by a standard engine source. */
   export interface BuiltInOverviewBlock {
     readonly source: BuiltInOverviewSource;
     readonly title?: string;
     readonly id?: string;
+    readonly accent?: OverviewAccent;
+    readonly width?: OverviewWidth;
   }
 
-  /** Overview block displaying one of the profile's declared custom metrics. */
-  export interface MetricOverviewBlock<K extends string = string> {
-    readonly metric: K;
-    readonly display: MetricDisplay;
-    readonly title?: string;
-    readonly id?: string;
-  }
+  /** Overview block displaying one of the profile's declared custom fields/metrics (by `field` or `metric`). Values are formatted from the field `unit` ("USD", "%", "ms", ...). */
+  export type MetricOverviewBlock<K extends string = string> =
+    | {
+        readonly field: K;
+        readonly metric?: never;
+        readonly display: MetricDisplay;
+        readonly title?: string;
+        readonly id?: string;
+        readonly accent?: OverviewAccent;
+        readonly width?: OverviewWidth;
+        /** Full-scale value for `gauge` (required unless the metric unit is "%", which uses 100). */
+        readonly goal?: number;
+      }
+    | {
+        readonly metric: K;
+        readonly field?: never;
+        readonly display: MetricDisplay;
+        readonly title?: string;
+        readonly id?: string;
+        readonly accent?: OverviewAccent;
+        readonly width?: OverviewWidth;
+        /** Full-scale value for `gauge` (required unless the metric unit is "%", which uses 100). */
+        readonly goal?: number;
+      };
 
   export type OverviewBlock<K extends string = string> =
     | BuiltInOverviewBlock
@@ -233,7 +281,8 @@ declare module "@threadify/profiles" {
   }
 
   export interface ProfileOptions<
-    M extends Record<string, MetricInput> = Record<string, MetricInput>
+    M extends Record<string, FieldInput> = Record<string, FieldInput>,
+    S extends Record<string, SectionInput> = Record<string, SectionInput>
   > {
     /** Human-readable profile type name (1–255 characters). */
     readonly name: string;
@@ -241,10 +290,12 @@ declare module "@threadify/profiles" {
     readonly description?: string;
     /** 1–5 unique thread reference keys that identify entities of this profile type. */
     readonly refs: readonly string[];
-    /** Custom metrics keyed by a stable identifier. */
+    /** Named sections of execution-backed fields and metrics addressable via the Profile Data API and SDKs. */
+    readonly sections?: S;
+    /** Flat custom metrics keyed by a stable identifier (prefer `sections` for new profiles). */
     readonly metrics?: M;
-    /** Optional Overview layout; metric blocks are type-checked against `metrics` keys. */
-    readonly overview?: OverviewView<Extract<keyof M, string>>;
+    /** Optional Overview layout for UI presentation; field/metric blocks are type-checked against declared fields. */
+    readonly overview?: OverviewView<Extract<keyof M, string> | SectionFieldKeys<S>>;
   }
 
   export interface ProfileOptionsWithoutMetrics {
@@ -254,22 +305,53 @@ declare module "@threadify/profiles" {
     readonly description?: string;
     /** 1–5 unique thread reference keys that identify entities of this profile type. */
     readonly refs: readonly string[];
+    readonly sections?: undefined;
     readonly metrics?: undefined;
     /** Optional Overview layout using built-in data sources. */
     readonly overview?: OverviewView<never>;
   }
 
-  export interface ProfileOptionsWithMetrics<M extends Record<string, MetricInput>> {
+  export interface ProfileOptionsWithSections<S extends Record<string, SectionInput>> {
     /** Human-readable profile type name (1–255 characters). */
     readonly name: string;
     /** Optional summary (at most 500 characters). */
     readonly description?: string;
     /** 1–5 unique thread reference keys that identify entities of this profile type. */
     readonly refs: readonly string[];
+    /** Named sections of execution-backed fields and metrics addressable via the Profile Data API and SDKs. */
+    readonly sections: S;
+    readonly metrics?: undefined;
+    /** Optional Overview layout; field/metric blocks are type-checked against all section field keys. */
+    readonly overview?: OverviewView<SectionFieldKeys<S>>;
+  }
+
+  export interface ProfileOptionsWithMetrics<M extends Record<string, FieldInput>> {
+    /** Human-readable profile type name (1–255 characters). */
+    readonly name: string;
+    /** Optional summary (at most 500 characters). */
+    readonly description?: string;
+    /** 1–5 unique thread reference keys that identify entities of this profile type. */
+    readonly refs: readonly string[];
+    readonly sections?: undefined;
     /** Custom metrics keyed by a stable identifier. */
     readonly metrics: M;
     /** Optional Overview layout; metric blocks are type-checked against `metrics` keys. */
     readonly overview?: OverviewView<Extract<keyof M, string>>;
+  }
+
+  export interface ProfileOptionsWithSectionsAndMetrics<
+    S extends Record<string, SectionInput>,
+    M extends Record<string, FieldInput>
+  > {
+    /** Human-readable profile type name (1–255 characters). */
+    readonly name: string;
+    /** Optional summary (at most 500 characters). */
+    readonly description?: string;
+    /** 1–5 unique thread reference keys that identify entities of this profile type. */
+    readonly refs: readonly string[];
+    readonly sections: S;
+    readonly metrics: M;
+    readonly overview?: OverviewView<SectionFieldKeys<S> | Extract<keyof M, string>>;
   }
 
   /** Compiled profile definition returned by `profile(...)` and exported as default. */
@@ -291,6 +373,10 @@ declare module "@threadify/profiles" {
   export function hasStep(step: string, status?: string): Predicate;
   export function hasViolation(severity?: string): Predicate;
 
+  export function section<F extends Record<string, FieldInput>>(
+    options: SectionInput<F>
+  ): SectionDefinition<F>;
+
   export function view(options: BuiltInOverviewOptions): OverviewView<never>;
   export function view<const K extends string>(
     options: OverviewOptions<K>
@@ -300,8 +386,19 @@ declare module "@threadify/profiles" {
     slug: string,
     options: ProfileOptionsWithoutMetrics
   ): ProfileDefinition;
-  export function profile<M extends Record<string, MetricInput>>(
+  export function profile<S extends Record<string, SectionInput>>(
+    slug: string,
+    options: ProfileOptionsWithSections<S>
+  ): ProfileDefinition;
+  export function profile<M extends Record<string, FieldInput>>(
     slug: string,
     options: ProfileOptionsWithMetrics<M>
+  ): ProfileDefinition;
+  export function profile<
+    S extends Record<string, SectionInput>,
+    M extends Record<string, FieldInput>
+  >(
+    slug: string,
+    options: ProfileOptionsWithSectionsAndMetrics<S, M>
   ): ProfileDefinition;
 }

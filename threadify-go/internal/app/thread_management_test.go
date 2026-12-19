@@ -90,7 +90,7 @@ func TestThreadManagementHandlerValidation(t *testing.T) {
 			c.Set(sharedauth.CtxRoles, roles)
 			c.Next()
 		})
-		mountThreadManagementRoutes(v1, nil, nil, nil, loader, zap.NewNop())
+		mountThreadManagementRoutes(v1, nil, nil, loader, zap.NewNop())
 		return r
 	}
 
@@ -153,7 +153,7 @@ func TestThreadManagementHandlerValidation(t *testing.T) {
 			c.Set(sharedauth.CtxSeesAllTeams, false)
 			c.Next()
 		})
-		mountThreadManagementRoutes(v1, nil, nil, nil, loader, zap.NewNop())
+		mountThreadManagementRoutes(v1, nil, nil, loader, zap.NewNop())
 		w := doReq(r, "POST", "/v1/threads/t-1/end", `{"status":"bogus"}`)
 		require.Equal(t, http.StatusBadRequest, w.Code)
 		require.Contains(t, w.Body.String(), "invalid status")
@@ -171,7 +171,7 @@ func TestThreadManagementHandlerValidation(t *testing.T) {
 			c.Set(sharedauth.CtxSeesAllTeams, false)
 			c.Next()
 		})
-		mountThreadManagementRoutes(v1, nil, nil, nil, loader, zap.NewNop())
+		mountThreadManagementRoutes(v1, nil, nil, loader, zap.NewNop())
 		w := doReq(r, "POST", "/v1/threads/t-1/end", `{}`)
 		require.Equal(t, http.StatusNotFound, w.Code)
 		require.Contains(t, w.Body.String(), "thread not found")

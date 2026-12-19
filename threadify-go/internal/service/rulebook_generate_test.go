@@ -281,3 +281,14 @@ func TestGenerateDraftTimingRuleExceedingSevenDaysFallsBackToSuggestion(t *testi
 	require.False(t, draft.Suggestions[0].Soon)
 	require.Contains(t, draft.Suggestions[0].Text, "exceeds the 7d maximum for after rules")
 }
+
+func TestThreadRunTreatsErrorsAsFailures(t *testing.T) {
+	for status, wantClean := range map[string]bool{"success": true, "failed": false, "error": false} {
+		run := newThreadRun(postgres.BacktestThreadData{
+			Thread: &domain.Thread{Status: domain.ThreadStatusCompleted},
+			Steps:  []rulebook.Step{{Name: "ship_order", Status: status}},
+		})
+		require.Equal(t, wantClean, run.clean, status)
+		require.Equal(t, !wantClean, run.failing, status)
+	}
+}

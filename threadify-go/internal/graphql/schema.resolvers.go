@@ -27,95 +27,10 @@ import (
 	"go.uber.org/zap"
 )
 
-// ComputedMetrics is the resolver for the computedMetrics field.
-func (r *entityProfileResolver) ComputedMetrics(ctx context.Context, obj *generated.EntityProfile, rangeArg *string) (scalars.JSON, error) {
-	resolved, ok := r.resolveProfileTypeForMetrics(ctx, obj, "computed metrics", true)
-	if !ok || len(resolved.metricsConfig) == 0 || !postgres.TeamScopeFromContext(ctx).AllowsTeam(resolved.teamID) {
-		return nil, nil
-	}
-	if resolved.teamID != "" {
-		ctx = postgres.WithMetricTeamIDs(ctx, []string{resolved.teamID})
-	}
-
-	end := time.Now()
-	rangeVal, start, _, err := parseMetricsTimeRange(rangeArg, end)
-	if err != nil {
-		return nil, err
-	}
-
-	cacheVersion, err := computedMetricsCacheVersion(resolved.metricsConfig)
-	if err != nil {
-		return nil, err
-	}
-
-	if cached, found := r.metricsRepo.GetCachedEntityMetrics(ctx, obj.ID, rangeVal, cacheVersion); found {
-		return cached, nil
-	}
-
-	batchQueries, slots := buildComputedMetricBatchQueries(resolved.metricsConfig, start, end)
-	batchResults, batchErrs := r.metricsRepo.EvaluateEntityMetricsBatch(ctx, obj.RefKey, resolved.refKeys, batchQueries)
-	combinedResults, metricResults := collectComputedMetricResults(r.logger, slots, batchResults, batchErrs)
-
-	// If all metrics are unconfigured, return nil. Empty metric results (0 or [])
-	// are already added to combinedResults above so they still appear in the UI.
-	if len(combinedResults) == 0 {
-		return nil, nil
-	}
-
-	combinedResults["__metricResults"] = metricResults
-	r.metricsRepo.CacheEntityMetrics(ctx, obj.ID, rangeVal, cacheVersion, combinedResults)
-
-	return combinedResults, nil
-}
-
-// DeliveryHealth is the resolver for the deliveryHealth field.
-func (r *entityProfileResolver) DeliveryHealth(ctx context.Context, obj *generated.EntityProfile, rangeArg *string) (scalars.JSON, error) {
-	end := time.Now()
-	rangeVal, start, days, err := parseMetricsTimeRange(rangeArg, end)
-	if err != nil {
-		return nil, err
-	}
-
-	// Determine refKeys and owning team before cache lookup so metrics and cache
-	// keys stay strictly scoped to the profile type's team.
-	resolved, ok := r.resolveProfileTypeForMetrics(ctx, obj, "delivery health", false)
-	if !ok || len(resolved.refKeys) == 0 || !postgres.TeamScopeFromContext(ctx).AllowsTeam(resolved.teamID) {
-		return nil, nil
-	}
-	if resolved.teamID != "" {
-		ctx = postgres.WithMetricTeamIDs(ctx, []string{resolved.teamID})
-	}
-
-	cacheVersion := "delivery_health_v3_daily_outcomes_" + end.UTC().Format("2006-01-02")
-	if cached, found := r.metricsRepo.GetCachedEntityMetrics(ctx, obj.ID, rangeVal, cacheVersion); found {
-		return cached, nil
-	}
-
-	healthQueries := postgres.DeliveryHealthQueries(start, end)
-	trendSQL, trendStart, trendEnd, trendParams, trendBuildErr := r.metricsRepo.DeliveryOutcomeTrendQuery(ctx, obj.CompanyID, obj.RefKey, resolved.refKeys, days, end)
-	batchQueries := healthQueries
-	if trendBuildErr == nil {
-		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
-			Key:                     deliveryTrendBatchKey,
-			SQL:                     trendSQL,
-			StartTime:               trendStart,
-			EndTime:                 trendEnd,
-			Params:                  trendParams,
-			SkipTeamScopeValidation: true,
-		})
-	}
-	batchResults, batchErrs := r.metricsRepo.EvaluateEntityMetricsBatch(ctx, obj.RefKey, resolved.refKeys, batchQueries)
-	combinedResults := collectDeliveryHealthMetrics(r.logger, healthQueries, batchResults, batchErrs)
-	if len(combinedResults) == 0 {
-		return nil, nil
-	}
-
-	combinedResults["health_score"] = calculateHealthScore(combinedResults)
-	attachDeliveryOutcomeTrend(r.logger, combinedResults, trendBuildErr, batchResults, batchErrs)
-
-	r.metricsRepo.CacheEntityMetrics(ctx, obj.ID, rangeVal, cacheVersion, combinedResults)
-
-	return combinedResults, nil
+// Metrics is the resolver for the metrics field.
+// Data is the resolver for the data field.
+func (r *entityProfileResolver) Data(ctx context.Context, obj *generated.EntityProfile, sections []string, rangeArg *string) (*generated.ProfileDataPayload, error) {
+	return r.resolveEntityProfileData(ctx, obj, sections, rangeArg)
 }
 
 // LastVerifiedAt is the resolver for the lastVerifiedAt field.
@@ -778,16 +693,6 @@ func (r *queryResolver) BillingPlan(ctx context.Context) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.BillingPlan(ctx) })
 }
 
-// EntityProfileView is the resolver for the entityProfileView field.
-func (r *queryResolver) EntityProfileView(ctx context.Context, typeID string) (scalars.JSON, error) {
-	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.EntityProfileView(ctx, strings.TrimSpace(typeID)) })
-}
-
-// EntityProfileTypeDefinitions is the resolver for the entityProfileTypeDefinitions field.
-func (r *queryResolver) EntityProfileTypeDefinitions(ctx context.Context) (scalars.JSON, error) {
-	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.EntityProfileTypes(ctx) })
-}
-
 // AgentStatus is the resolver for the agentStatus field.
 func (r *queryResolver) AgentStatus(ctx context.Context) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.AgentStatus(ctx) })
@@ -886,6 +791,11 @@ func (r *queryResolver) ProfileTest(ctx context.Context, input generated.Profile
 // ProfileValues is the resolver for the profileValues field.
 func (r *queryResolver) ProfileValues(ctx context.Context, input generated.ProfileValuesInput) (*generated.ProfileValuesSnapshot, error) {
 	return r.resolveProfileValues(ctx, input)
+}
+
+// ProfileData is the resolver for the profileData field.
+func (r *queryResolver) ProfileData(ctx context.Context, slug string, refValue string, sections []string, rangeArg *string, version *int) (*generated.ProfileDataPayload, error) {
+	return r.resolveProfileData(ctx, slug, refValue, sections, rangeArg, version)
 }
 
 // JobsSdk is the resolver for the jobsSdk field.

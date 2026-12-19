@@ -127,7 +127,7 @@ def verify_graphql_auth(
             ("{ apiKeys }", "apiKeys", "key_prefix", "/v1/api-keys"),
             ('{ codeSamples(codeType: "basic_instrumentation") }', "codeSamples", "samples", "/v1/code-samples"),
             ("{ billingPlan }", "billingPlan", "entitlements", "/v1/billing/plan"),
-            ("{ entityProfileTypeDefinitions }", "entityProfileTypeDefinitions", "data", "/v1/entity-profile-types"),
+            ("{ profileDefinitions { totalCount } }", "profileDefinitions", "totalCount", "/v1/entity-profile-types"),
             ("{ rulebooks { totalCount } }", "rulebooks", "totalCount", "/v1/rulebooks"),
         ]
         for q, field, needle, old_path in mgmt_reads:

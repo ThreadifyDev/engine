@@ -23,8 +23,6 @@ type SettingsReads interface {
 	APIKeys(ctx context.Context) (any, error)
 	CodeSamples(ctx context.Context, codeType string) (any, error)
 	BillingPlan(ctx context.Context) (any, error)
-	EntityProfileView(ctx context.Context, typeID string) (any, error)
-	EntityProfileTypes(ctx context.Context) (any, error)
 	AgentStatus(ctx context.Context) (any, error)
 	FusedConnector(ctx context.Context, team string) (any, error)
 	NangoConnector(ctx context.Context, team string) (any, error)

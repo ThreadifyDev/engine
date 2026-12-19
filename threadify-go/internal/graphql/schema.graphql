@@ -319,10 +319,6 @@ type Query {
   # SDK samples for one kind of instrumentation (default basic_instrumentation).
   codeSamples(codeType: String): JSON!
   billingPlan: JSON!
-  # The saved layout of one entity profile type's page.
-  entityProfileView(typeId: ID!): JSON!
-  # Entity profile types with their slugs, metrics and archive state.
-  entityProfileTypeDefinitions: JSON!
   # Whether the Threadify agent is enabled and ready.
   agentStatus: JSON!
   # Fused connector status, discovered operations, and webhook endpoint for a team (secrets are never returned).
@@ -381,6 +377,9 @@ type Query {
 
   # Evaluate scalar decision metrics for an entity at a consistent snapshot keyed by (slug, version, asOf).
   profileValues(input: ProfileValuesInput!): ProfileValuesSnapshot!
+
+  # Evaluate sectioned profile data (metrics and execution-derived facts) for an entity.
+  profileData(slug: String!, refValue: String!, sections: [String!], range: String, version: Int): ProfileDataPayload!
 
   # ---------- Hosted jobs ----------
 
@@ -534,18 +533,6 @@ type ActorInfo {
   companyName: String
 }
 
-type EntityProfileMetrics {
-  entityProfileId: String!
-  totalDeliveries: Int!
-  completedSuccessfully: Int!
-  validationViolations: Int!
-  deliveryHealthScore: Float
-  prevDeliveryHealthScore: Float
-  healthTrendSlope: Float
-  averageDeliveryTimeMs: Int
-  lastCalculatedAt: String
-}
-
 type EntityProfile {
   id: String!
   refKey: String!
@@ -555,29 +542,19 @@ type EntityProfile {
   name: String
   createdAt: String!
   lastActiveAt: String!
-  metrics: EntityProfileMetrics
-  computedMetrics(range: String): JSON
-  deliveryHealth(range: String): JSON
-}
-
-type EntityTypeMetricConfig {
-  id: String!
-  key: String!
-  name: String!
-  unit: String!
-  groupBy: [String!]!
+  data(sections: [String!], range: String): ProfileDataPayload
 }
 
 type EntityProfileType {
   id: String!
   companyId: String!
+  slug: String
   name: String!
   type: [String!]!
   description: String
   team: TeamRef!
   createdAt: String!
   updatedAt: String!
-  metricsConfig: [EntityTypeMetricConfig!]
 }
 
 # ---------- Code rulebooks ----------
@@ -992,9 +969,41 @@ type ProfileDefinitionList {
 
 type ProfileMetricDef {
   key: String!
+  section: String
   label: String!
+  description: String
   unit: String
   queryAst: JSON
+}
+
+type ProfileSectionDef {
+  key: String!
+  label: String!
+  description: String
+  fields: [ProfileMetricDef!]!
+}
+
+type ProfileSectionData {
+  key: String!
+  label: String!
+  description: String
+  data: JSON!
+}
+
+type ProfileDataPayload {
+  slug: String!
+  name: String!
+  version: Int!
+  refs: [String!]!
+  refValue: String!
+  entityId: String
+  entityName: String
+  createdAt: String
+  lastActiveAt: String
+  range: String!
+  evaluatedAt: String!
+  sections: [ProfileSectionData!]!
+  data: JSON!
 }
 
 type ProfileDefinitionVersion {
@@ -1008,6 +1017,7 @@ type ProfileDefinitionVersion {
   compiled: String!
   contentHash: String!
   refs: [String!]!
+  sections: [ProfileSectionDef!]!
   metrics: [ProfileMetricDef!]!
   overview: JSON
   createdAt: String!

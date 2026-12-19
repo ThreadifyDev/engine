@@ -31,7 +31,6 @@ const (
 type threadManagementHandler struct {
 	threadRepo    *postgres.ThreadRepository
 	threadService *service.ThreadService
-	metricsRepo   *postgres.MetricsRepository
 	rbacLoader    *rbac.Loader
 	logger        *zap.Logger
 }
@@ -40,7 +39,6 @@ func mountThreadManagementRoutes(
 	v1 *gin.RouterGroup,
 	threadRepo *postgres.ThreadRepository,
 	threadService *service.ThreadService,
-	metricsRepo *postgres.MetricsRepository,
 	roles *rbac.Loader,
 	logger *zap.Logger,
 ) {
@@ -50,7 +48,6 @@ func mountThreadManagementRoutes(
 	h := &threadManagementHandler{
 		threadRepo:    threadRepo,
 		threadService: threadService,
-		metricsRepo:   metricsRepo,
 		rbacLoader:    roles,
 		logger:        logger,
 	}
@@ -287,17 +284,12 @@ func classifyDeleteTargets(targets []postgres.DeleteTarget) (batchIDs, runningID
 	return batchIDs, runningIDs, wasRunning
 }
 
-func (h *threadManagementHandler) finishDeleteCleanup(batchIDs []string, notices []*service.RunningDeleteNotice, affectedProfileIDs []string) {
+func (h *threadManagementHandler) finishDeleteCleanup(batchIDs []string, notices []*service.RunningDeleteNotice, _ []string) {
 	postCtx, cancelPost := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelPost()
 	if h.threadService != nil {
 		h.threadService.EvictThreadStatesBatch(postCtx, batchIDs)
 		h.threadService.FinishRunningDelete(notices)
-	}
-	if h.metricsRepo != nil {
-		for _, pid := range affectedProfileIDs {
-			_ = h.metricsRepo.InvalidateEntityMetrics(postCtx, pid)
-		}
 	}
 }
 

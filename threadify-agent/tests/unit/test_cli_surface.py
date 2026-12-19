@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import nullcontext
 import importlib.util
+import inspect
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -94,6 +95,12 @@ def test_surface_policy_covers_all_registered_client_tools(tools):
     assert policy.CLI_ONLY_TOOLS | policy.BROWSER_ONLY_TOOLS | {"ask_question"} == {
         name for name, tool in tools.items() if getattr(tool, "__harnest_client_tool__", False)
     }
+
+
+def test_ask_question_allows_thirty_minutes_to_answer(tools):
+    """Interactive ask_question prompts stay valid for 30 minutes rather than the 5-minute default."""
+    timeout = inspect.getclosurevars(tools["ask_question"]).nonlocals["timeout_seconds"]
+    assert timeout == 1800
 
 
 def test_api_key_auth_engine_mode_and_rejections(monkeypatch, engine):

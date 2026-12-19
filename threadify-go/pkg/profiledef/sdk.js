@@ -41,27 +41,23 @@
   var PRED_MARK = typeof Symbol === "function" ? Symbol("threadify.pred") : "__threadifyPred";
   var QUERY_MARK = typeof Symbol === "function" ? Symbol("threadify.query") : "__threadifyQuery";
   var VIEW_MARK = typeof Symbol === "function" ? Symbol("threadify.view") : "__threadifyView";
+  var SECTION_MARK = typeof Symbol === "function" ? Symbol("threadify.section") : "__threadifySection";
   var PROFILE_MARK = typeof Symbol === "function" ? Symbol("threadify.profile") : "__threadifyProfile";
 
   var SLUG_RE = /^[a-z0-9](?:[a-z0-9_-]{0,98}[a-z0-9])?$/;
+  var SECTION_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
   var METRIC_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
   var IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/;
   var BLOCK_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
 
   var GRANULARITIES = Object.assign(Object.create(null), { hour: true, day: true, week: true, month: true });
   var RANGES = Object.assign(Object.create(null), { "7d": true, "30d": true, "90d": true });
-  var DISPLAYS = Object.assign(Object.create(null), { card: true, table: true, line: true, bar: true });
+  var DISPLAYS = Object.assign(Object.create(null), { card: true, table: true, line: true, bar: true, stat: true, gauge: true, donut: true, ranking: true });
+  var DISPLAY_LIST = '"card", "stat", "gauge", "line", "bar", "donut", "ranking", or "table"';
+  var ACCENTS = Object.assign(Object.create(null), { blue: true, green: true, red: true, yellow: true, purple: true, orange: true });
+  var WIDTHS = Object.assign(Object.create(null), { wide: true, full: true });
   var BUILTIN_SOURCES = Object.assign(Object.create(null), {
-    totalDeliveries: "Total deliveries",
-    completedSuccessfully: "Completed successfully",
-    validationViolations: "Validation violations",
-    averageDeliveryTimeMs: "Average delivery time",
-    deliveryHealthScore: "Delivery health score",
-    details: "Profile details",
-    computedMetrics: "Computed metrics",
-    deliveryHealth: "Delivery health",
-    deliveryTrendChart: "Delivery trend",
-    deliveryHealthChart: "Delivery health chart"
+    details: "Profile details"
   });
 
   function isPlainObject(v) {
@@ -512,6 +508,37 @@
   });
 
   // Overview view builder
+  function parseBlockPresentation(b, label) {
+    var out = {};
+    if (b.accent !== undefined && b.accent !== null) {
+      if (typeof b.accent !== "string" || !ACCENTS[b.accent]) {
+        throw new TypeError('view block "' + label + '": accent must be "blue", "green", "red", "yellow", "purple", or "orange"');
+      }
+      out.accent = b.accent;
+    }
+    if (b.width !== undefined && b.width !== null) {
+      if (typeof b.width !== "string" || !WIDTHS[b.width]) {
+        throw new TypeError('view block "' + label + '": width must be "wide" or "full"');
+      }
+      out.width = b.width;
+    }
+    if (b.goal !== undefined && b.goal !== null) {
+      if (typeof b.goal !== "number" || !Number.isFinite(b.goal) || b.goal <= 0) {
+        throw new TypeError('view block "' + label + '": goal must be a positive number');
+      }
+      out.goal = b.goal;
+    }
+    return out;
+  }
+
+  function presentationOf(b) {
+    var out = {};
+    if (b.accent !== undefined) out.accent = b.accent;
+    if (b.width !== undefined) out.width = b.width;
+    if (b.goal !== undefined) out.goal = b.goal;
+    return out;
+  }
+
   function view(options) {
     if (!isPlainObject(options)) {
       throw new TypeError("view(...) expects an options object");
@@ -549,11 +576,17 @@
       }
       var hasSource = b.source !== undefined && b.source !== null;
       var hasMetric = b.metric !== undefined && b.metric !== null;
-      if (hasSource && hasMetric) {
-        throw new TypeError("view block " + i + " cannot specify both source and metric");
+      var hasField = b.field !== undefined && b.field !== null;
+      if (hasMetric && hasField) {
+        throw new TypeError("view block " + i + " cannot specify both metric and field");
       }
-      if (!hasSource && !hasMetric) {
-        throw new TypeError("view block " + i + " must specify either source or metric");
+      var hasMetricRef = hasMetric || hasField;
+      var metricRefVal = hasField ? b.field : b.metric;
+      if (hasSource && hasMetricRef) {
+        throw new TypeError("view block " + i + " cannot specify both source and metric/field");
+      }
+      if (!hasSource && !hasMetricRef) {
+        throw new TypeError("view block " + i + " must specify either source, field, or metric");
       }
 
       var customId = undefined;
@@ -571,6 +604,7 @@
           throw new TypeError("view block title must contain 1-100 characters");
         }
       }
+      var presentation = parseBlockPresentation(b, hasMetricRef ? String(metricRefVal) : String(b.source));
 
       if (hasSource) {
         if (typeof b.source !== "string" || !BUILTIN_SOURCES[b.source]) {
@@ -579,28 +613,34 @@
         if (b.display !== undefined && b.display !== null) {
           throw new TypeError('view block "' + b.source + '": display is only allowed on metric blocks');
         }
-        parsedBlocks.push(Object.freeze({
+        if (presentation.goal !== undefined) {
+          throw new TypeError('view block "' + b.source + '": goal is only allowed on gauge metric blocks');
+        }
+        parsedBlocks.push(Object.freeze(Object.assign({
           kind: "builtin",
           id: customId || b.source,
           source: b.source,
           title: customTitle || BUILTIN_SOURCES[b.source]
-        }));
+        }, presentation)));
       } else {
-        var metricKey = assertNonEmptyString(b.metric, "view block metric");
+        var metricKey = assertNonEmptyString(metricRefVal, hasField ? "view block field" : "view block metric");
         if (typeof b.display !== "string" || !DISPLAYS[b.display]) {
-          throw new TypeError('view metric block "' + metricKey + '": display must be "card", "table", "line", or "bar"');
+          throw new TypeError('view metric block "' + metricKey + '": display must be ' + DISPLAY_LIST);
+        }
+        if (presentation.goal !== undefined && b.display !== "gauge") {
+          throw new TypeError('view metric block "' + metricKey + '": goal is only allowed with display "gauge"');
         }
         var blockId = customId || ("metric_" + metricKey);
         if (!BLOCK_ID_RE.test(blockId)) {
           throw new TypeError('view block id "' + blockId + '" must contain 1-80 letters, numbers, dashes, or underscores');
         }
-        parsedBlocks.push(Object.freeze({
+        parsedBlocks.push(Object.freeze(Object.assign({
           kind: "metric",
           id: blockId,
           metricKey: metricKey,
           display: b.display,
           title: customTitle
-        }));
+        }, presentation)));
       }
     }
 
@@ -645,11 +685,11 @@
           throw new TypeError('Profile "' + slug + '": overview data source "' + b.source + '" can only be used once');
         }
         seenBindings[b.source] = true;
-        blocks.push({
+        blocks.push(Object.assign({
           id: b.id,
           source: b.source,
           title: b.title
-        });
+        }, presentationOf(b)));
       } else {
         var metric = metricsByKey[b.metricKey];
         if (!metric) {
@@ -664,13 +704,16 @@
         if (!title || title.length > 100) {
           throw new TypeError('Profile "' + slug + '": overview block title for metric "' + b.metricKey + '" must contain 1-100 characters');
         }
-        blocks.push({
+        if (b.display === "gauge" && b.goal === undefined && metric.unit !== "%") {
+          throw new TypeError('Profile "' + slug + '": gauge for metric "' + b.metricKey + '" needs a goal (or a "%" metric unit)');
+        }
+        blocks.push(Object.assign({
           id: b.id,
           source: "configuredMetric",
           metricKey: b.metricKey,
           title: title,
           display: b.display
-        });
+        }, presentationOf(b)));
       }
     }
 
@@ -682,6 +725,99 @@
       columns: v.columns,
       blocks: blocks
     };
+  }
+
+  // Section builder
+  function parseMetricField(slug, key, def, sectionKey) {
+    if (!METRIC_KEY_RE.test(key)) {
+      throw new TypeError('Profile "' + slug + '": metric key "' + key + '" must start with a letter or digit and contain only letters, digits, dashes, or underscores (max 64 chars)');
+    }
+    if (!isPlainObject(def)) {
+      throw new TypeError('Profile "' + slug + '": metric "' + key + '" must be an object');
+    }
+    var label = assertNonEmptyString(def.label, 'Metric "' + key + '" label');
+    if (label.length > 100) {
+      throw new TypeError('Metric "' + key + '" label must contain 1-100 characters');
+    }
+
+    var metricDesc = undefined;
+    if (def.description !== undefined && def.description !== null) {
+      if (typeof def.description !== "string") {
+        throw new TypeError('Metric "' + key + '" description must be a string');
+      }
+      if (def.description.length > 500) {
+        throw new TypeError('Metric "' + key + '" description must contain at most 500 characters');
+      }
+      if (def.description.length > 0) metricDesc = def.description;
+    }
+
+    var unit = undefined;
+    if (def.unit !== undefined && def.unit !== null) {
+      if (typeof def.unit !== "string") {
+        throw new TypeError('Metric "' + key + '" unit must be a string');
+      }
+      if (def.unit.trim().length > 32) {
+        throw new TypeError('Metric "' + key + '" unit must contain at most 32 characters');
+      }
+      if (def.unit.trim().length > 0) unit = def.unit.trim();
+    }
+
+    Object.keys(def).forEach(function (field) {
+      if (["label", "description", "unit", "query"].indexOf(field) < 0) {
+        throw new TypeError('Metric "' + key + '" has unknown property "' + field + '"');
+      }
+    });
+    if (def.query === undefined || def.query === null) {
+      throw new TypeError('Metric "' + key + '" must define a query using query.steps/threads/violations/substeps(...)');
+    }
+
+    var spec = { key: key, label: label };
+    if (sectionKey) spec.section = sectionKey;
+    if (metricDesc !== undefined) spec.description = metricDesc;
+    if (unit !== undefined) spec.unit = unit;
+    spec.query = serializeQuery(def.query, key);
+    return spec;
+  }
+
+  function section(options) {
+    if (!isPlainObject(options)) {
+      throw new TypeError("section(...) expects an options object");
+    }
+    var label = assertNonEmptyString(options.label, "section label");
+    if (label.length > 100) {
+      throw new TypeError("section label must contain 1-100 characters");
+    }
+    var description = undefined;
+    if (options.description !== undefined && options.description !== null) {
+      if (typeof options.description !== "string") {
+        throw new TypeError("section description must be a string");
+      }
+      if (options.description.length > 500) {
+        throw new TypeError("section description must contain at most 500 characters");
+      }
+      if (options.description.length > 0) description = options.description;
+    }
+    if (!isPlainObject(options.fields)) {
+      throw new TypeError("section fields must be a plain object");
+    }
+    var fieldKeys = Object.keys(options.fields);
+    if (fieldKeys.length < 1 || fieldKeys.length > 50) {
+      throw new TypeError("section must declare between 1 and 50 fields");
+    }
+    Object.keys(options).forEach(function (prop) {
+      if (["label", "description", "fields"].indexOf(prop) < 0) {
+        throw new TypeError('section has unknown property "' + prop + '"');
+      }
+    });
+    var raw = Object.freeze({
+      label: label,
+      description: description,
+      fields: options.fields
+    });
+    var obj = { label: label, fields: options.fields };
+    if (description !== undefined) obj.description = description;
+    Object.defineProperty(obj, SECTION_MARK, { value: raw });
+    return Object.freeze(obj);
   }
 
   // Profile builder
@@ -728,6 +864,43 @@
 
     var metrics = [];
     var metricsByKey = Object.create(null);
+    var sections = [];
+
+    if (options.sections !== undefined && options.sections !== null) {
+      if (!isPlainObject(options.sections)) {
+        throw new TypeError('Profile "' + slug + '": sections must be a plain object');
+      }
+      var sectionKeys = Object.keys(options.sections);
+      if (sectionKeys.length > 25) {
+        throw new TypeError('Profile "' + slug + '": at most 25 sections are allowed');
+      }
+      for (var s = 0; s < sectionKeys.length; s++) {
+        var secKey = sectionKeys[s];
+        if (!SECTION_KEY_RE.test(secKey)) {
+          throw new TypeError('Profile "' + slug + '": section key "' + secKey + '" must be lowercase letters, numbers, dashes, or underscores (max 64 chars)');
+        }
+        var rawSec = options.sections[secKey];
+        var secDef = rawSec && typeof rawSec === "object" && rawSec[SECTION_MARK]
+          ? rawSec[SECTION_MARK]
+          : section(rawSec)[SECTION_MARK];
+        var secFields = [];
+        var secFieldKeys = Object.keys(secDef.fields);
+        for (var sf = 0; sf < secFieldKeys.length; sf++) {
+          var fKey = secFieldKeys[sf];
+          if (metricsByKey[fKey]) {
+            throw new TypeError('Profile "' + slug + '": duplicate field key "' + fKey + '" across sections');
+          }
+          var fSpec = parseMetricField(slug, fKey, secDef.fields[fKey], secKey);
+          secFields.push(fSpec);
+          metrics.push(fSpec);
+          metricsByKey[fKey] = fSpec;
+        }
+        var secEntry = { key: secKey, label: secDef.label, fields: secFields };
+        if (secDef.description !== undefined) secEntry.description = secDef.description;
+        sections.push(secEntry);
+      }
+    }
+
     if (options.metrics !== undefined && options.metrics !== null) {
       if (!isPlainObject(options.metrics)) {
         throw new TypeError('Profile "' + slug + '": metrics must be a plain object');
@@ -735,57 +908,17 @@
       var metricKeys = Object.keys(options.metrics);
       for (var m = 0; m < metricKeys.length; m++) {
         var key = metricKeys[m];
-        if (!METRIC_KEY_RE.test(key)) {
-          throw new TypeError('Profile "' + slug + '": metric key "' + key + '" must start with a letter or digit and contain only letters, digits, dashes, or underscores (max 64 chars)');
+        if (metricsByKey[key]) {
+          throw new TypeError('Profile "' + slug + '": duplicate field key "' + key + '"');
         }
-        var def = options.metrics[key];
-        if (!isPlainObject(def)) {
-          throw new TypeError('Profile "' + slug + '": metric "' + key + '" must be an object');
-        }
-        var label = assertNonEmptyString(def.label, 'Metric "' + key + '" label');
-        if (label.length > 100) {
-          throw new TypeError('Metric "' + key + '" label must contain 1-100 characters');
-        }
-
-        var metricDesc = undefined;
-        if (def.description !== undefined && def.description !== null) {
-          if (typeof def.description !== "string") {
-            throw new TypeError('Metric "' + key + '" description must be a string');
-          }
-          if (def.description.length > 500) {
-            throw new TypeError('Metric "' + key + '" description must contain at most 500 characters');
-          }
-          if (def.description.length > 0) metricDesc = def.description;
-        }
-
-        var unit = undefined;
-        if (def.unit !== undefined && def.unit !== null) {
-          if (typeof def.unit !== "string") {
-            throw new TypeError('Metric "' + key + '" unit must be a string');
-          }
-          if (def.unit.trim().length > 32) {
-            throw new TypeError('Metric "' + key + '" unit must contain at most 32 characters');
-          }
-          if (def.unit.trim().length > 0) unit = def.unit.trim();
-        }
-
-        Object.keys(def).forEach(function (field) {
-          if (["label", "description", "unit", "query"].indexOf(field) < 0) {
-            throw new TypeError('Metric "' + key + '" has unknown property "' + field + '"');
-          }
-        });
-        if (def.query === undefined || def.query === null) {
-          throw new TypeError('Metric "' + key + '" must define a query using query.steps/threads/violations/substeps(...)');
-        }
-
-        var spec = { key: key, label: label };
-        if (metricDesc !== undefined) spec.description = metricDesc;
-        if (unit !== undefined) spec.unit = unit;
-        spec.query = serializeQuery(def.query, key);
-
+        var spec = parseMetricField(slug, key, options.metrics[key], "");
         metrics.push(spec);
         metricsByKey[key] = spec;
       }
+    }
+
+    if (metrics.length > 100) {
+      throw new TypeError('Profile "' + slug + '": at most 100 total fields/metrics are allowed');
     }
 
     var overview = resolveOverview(options.overview, metricsByKey, slug);
@@ -797,6 +930,9 @@
       refs: refs,
       metrics: metrics
     };
+    if (sections.length > 0) {
+      manifest.sections = sections;
+    }
     if (overview !== undefined) {
       manifest.overview = overview;
     }
@@ -808,6 +944,7 @@
 
   var sdk = Object.freeze({
     profile: profile,
+    section: section,
     query: query,
     col: col,
     agg: agg,

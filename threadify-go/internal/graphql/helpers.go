@@ -3,7 +3,6 @@ package graphql
 import (
 	"context"
 	"fmt"
-	"math"
 	"strings"
 	"sync"
 	"time"
@@ -11,7 +10,6 @@ import (
 	sharedauth "threadify-go/shared/auth"
 	shareddomain "threadify-go/shared/domain"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/generated"
 	"github.com/vektah/gqlparser/v2/gqlerror"
@@ -141,14 +139,10 @@ func toGraphQLProfileType(t *shareddomain.EntityProfileType) *generated.EntityPr
 		return nil
 	}
 	desc := t.Description
-	metricsConfig := make([]*shareddomain.EntityTypeMetric, len(t.Metrics))
-	for i := range t.Metrics {
-		metricsConfig[i] = &t.Metrics[i]
-	}
-
 	return &generated.EntityProfileType{
 		ID:          t.ID,
 		CompanyID:   t.CompanyID,
+		Slug:        strPtr(t.Slug),
 		Name:        t.Name,
 		Type:        t.Type,
 		Description: &desc,
@@ -159,9 +153,8 @@ func toGraphQLProfileType(t *shareddomain.EntityProfileType) *generated.EntityPr
 			IsDefault: t.TeamIsDefault,
 			Deleted:   t.TeamDeleted,
 		},
-		CreatedAt:     t.CreatedAt.Format(time.RFC3339),
-		UpdatedAt:     t.UpdatedAt.Format(time.RFC3339),
-		MetricsConfig: metricsConfig,
+		CreatedAt: t.CreatedAt.Format(time.RFC3339),
+		UpdatedAt: t.UpdatedAt.Format(time.RFC3339),
 	}
 }
 
@@ -170,123 +163,6 @@ func strPtr(s string) *string {
 		return nil
 	}
 	return &s
-}
-
-// formatColumnName converts snake_case to Title Case
-func formatColumnName(s string) string {
-	words := strings.Split(s, "_")
-	for i, w := range words {
-		if len(w) > 0 {
-			words[i] = strings.ToUpper(w[:1]) + w[1:]
-		}
-	}
-	return strings.Join(words, " ")
-}
-
-// toSnakeCase converts any display string to snake_case.
-// It lowercases, replaces spaces/hyphens with underscores, and collapses multiple underscores.
-func toSnakeCase(s string) string {
-	if s == "" {
-		return ""
-	}
-	s = strings.ToLower(s)
-	s = strings.ReplaceAll(s, "-", "_")
-	// Replace any run of non-alphanumeric chars (except underscore) with underscore
-	var b strings.Builder
-	prevUnderscore := false
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-			prevUnderscore = false
-		} else if !prevUnderscore {
-			b.WriteRune('_')
-			prevUnderscore = true
-		}
-	}
-	return strings.Trim(b.String(), "_")
-}
-
-func metricFloatValue(metrics map[string]interface{}, key string) float64 {
-	m, ok := metrics[key].(map[string]interface{})
-	if !ok {
-		return 0
-	}
-	// PostgreSQL ROUND/AVG/ratios arrive as pgtype.Numeric through
-	// RowToMap. JSON renders them as numbers, but a float64 assertion
-	// alone silently discards the same values during scoring.
-	switch val := m["value"].(type) {
-	case pgtype.Numeric:
-		converted, err := val.Float64Value()
-		if err == nil && converted.Valid && !math.IsNaN(converted.Float64) && !math.IsInf(converted.Float64, 0) {
-			return converted.Float64
-		}
-	case float64:
-		return val
-	case int64:
-		return float64(val)
-	}
-	return 0
-}
-
-func healthStatusBand(score float64) string {
-	switch {
-	case score >= 80:
-		return "Healthy"
-	case score >= 60:
-		return "At Risk"
-	case score >= 40:
-		return "Degraded"
-	default:
-		return "Critical"
-	}
-}
-
-func healthTrend(successRate, failureRate float64) string {
-	switch {
-	case successRate >= 80 && failureRate <= 20:
-		return "Stable"
-	case successRate >= 60 && failureRate <= 40:
-		return "Improving"
-	case failureRate > 50:
-		return "Declining"
-	default:
-		return "Fluctuating"
-	}
-}
-
-func calculateHealthScore(metrics map[string]interface{}) map[string]interface{} {
-	successRate := metricFloatValue(metrics, "success_rate")
-	failureRate := metricFloatValue(metrics, "overall_failure_rate")
-	errorRate := metricFloatValue(metrics, "error_rate")
-	recoveryRate := metricFloatValue(metrics, "recovery_rate")
-	stepFailureBreadth := metricFloatValue(metrics, "step_failure_breadth")
-
-	// Weighted scoring algorithm
-	// Success rate: 40% weight (higher is better)
-	// Failure rate: 30% weight (lower is better)
-	// Error rate: 15% weight (lower is better)
-	// Recovery rate: 10% weight (higher is better, null = neutral)
-	// Step failure breadth: 5% weight (lower is better)
-	score := (successRate/100.0)*40.0 +
-		((100.0-failureRate)/100.0)*30.0 +
-		((100.0-errorRate)/100.0)*15.0 +
-		((100.0-stepFailureBreadth)/100.0)*5.0
-
-	if recoveryRate > 0 {
-		score += (recoveryRate / 100.0) * 10.0
-	} else {
-		// Neutral if no recovery data
-		score += 5.0
-	}
-
-	score = math.Max(0, math.Min(100, score))
-
-	return map[string]interface{}{
-		"value":       score,
-		"status":      healthStatusBand(score),
-		"trend":       healthTrend(successRate, failureRate),
-		"description": "Overall delivery health score based on success rate, failure patterns, and recovery capability.",
-	}
 }
 
 func optionalString(value *string) string {

@@ -19,29 +19,23 @@ type StreamEvent struct {
 	Data     map[string]string
 }
 
-type MetricsInvalidator interface {
-	InvalidateEntityMetrics(ctx context.Context, profileID string) error
-}
-
 type NATSConsumer struct {
-	js                 JetStreamPublisher
-	db                 DBExecer
-	metricsInvalidator MetricsInvalidator
-	writer             ConsumerWriter
-	batchSize          int
-	batchTimeout       time.Duration
-	consumerName       string
-	stopOnce           sync.Once
-	stopChan           chan struct{}
-	cfg                *config.Config
-	retentionGuard     bool
-	logger             *zap.Logger
+	js             JetStreamPublisher
+	db             DBExecer
+	writer         ConsumerWriter
+	batchSize      int
+	batchTimeout   time.Duration
+	consumerName   string
+	stopOnce       sync.Once
+	stopChan       chan struct{}
+	cfg            *config.Config
+	retentionGuard bool
+	logger         *zap.Logger
 }
 
 func NewNATSConsumer(
 	js JetStreamPublisher,
 	db DBExecer,
-	metricsInvalidator MetricsInvalidator,
 	batchSize int,
 	batchTimeout time.Duration,
 	consumerName string,
@@ -49,16 +43,15 @@ func NewNATSConsumer(
 	logger *zap.Logger,
 ) (*NATSConsumer, error) {
 	return &NATSConsumer{
-		js:                 js,
-		db:                 db,
-		metricsInvalidator: metricsInvalidator,
-		writer:             NewPostgresWriter(db, logger),
-		batchSize:          batchSize,
-		batchTimeout:       batchTimeout,
-		consumerName:       consumerName,
-		stopChan:           make(chan struct{}),
-		cfg:                cfg,
-		logger:             logger,
+		js:           js,
+		db:           db,
+		writer:       NewPostgresWriter(db, logger),
+		batchSize:    batchSize,
+		batchTimeout: batchTimeout,
+		consumerName: consumerName,
+		stopChan:     make(chan struct{}),
+		cfg:          cfg,
+		logger:       logger,
 	}, nil
 }
 
@@ -378,17 +371,8 @@ func (c *NATSConsumer) processThreadMetadata(ctx context.Context, msgs []jetstre
 	if err != nil {
 		return err
 	}
-	profileIDs, err := c.writer.WriteThreadMetadata(ctx, events)
-	if err != nil {
+	if _, err := c.writer.WriteThreadMetadata(ctx, events); err != nil {
 		return err
-	}
-
-	if c.metricsInvalidator != nil {
-		for _, profileID := range profileIDs {
-			if profileID != "" {
-				_ = c.metricsInvalidator.InvalidateEntityMetrics(ctx, profileID)
-			}
-		}
 	}
 
 	c.logPerf("metadata.thread", len(msgs), start)

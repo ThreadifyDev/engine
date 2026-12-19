@@ -2,11 +2,8 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -53,31 +50,14 @@ func resolveMetricTeamIDs(ctx context.Context) []string {
 	return []string{}
 }
 
-func metricCacheTeamPrefix(ctx context.Context) string {
-	ids := resolveMetricTeamIDs(ctx)
-	if len(ids) == 0 {
-		return "_none:"
-	}
-	cp := append([]string(nil), ids...)
-	sort.Strings(cp)
-	return strings.Join(cp, ",") + ":"
-}
-
 // maxConcurrentMetricQueries limits the number of metric SQL queries that can
 // execute simultaneously, preventing connection-pool exhaustion under load.
 const maxConcurrentMetricQueries = 10
 
-type cachedMetricEntry struct {
-	data      []byte
-	expiresAt time.Time
-}
-
 type MetricsRepository struct {
-	db      *pgxpool.Pool
-	logger  *zap.Logger
-	sem     chan struct{} // concurrency limiter for metric queries
-	cacheMu sync.Mutex
-	cache   map[string]map[string]cachedMetricEntry
+	db     *pgxpool.Pool
+	logger *zap.Logger
+	sem    chan struct{} // concurrency limiter for metric queries
 }
 
 func NewMetricsRepository(db *pgxpool.Pool, logger *zap.Logger) *MetricsRepository {
@@ -85,7 +65,6 @@ func NewMetricsRepository(db *pgxpool.Pool, logger *zap.Logger) *MetricsReposito
 		db:     db,
 		logger: logger,
 		sem:    make(chan struct{}, maxConcurrentMetricQueries),
-		cache:  make(map[string]map[string]cachedMetricEntry),
 	}
 }
 
@@ -129,14 +108,9 @@ func (r *MetricsRepository) EvaluateEntityMetricsBatch(
 	return resultsOut, errsOut
 }
 
-const maxMetricTimeRange = 92 * 24 * time.Hour
-
 func validateMetricTimeRange(startTime, endTime time.Time) error {
 	if startTime.After(endTime) {
 		return fmt.Errorf("startTime cannot be after endTime")
-	}
-	if endTime.Sub(startTime) > maxMetricTimeRange {
-		return fmt.Errorf("time range exceeds the maximum allowed 3 months")
 	}
 	return nil
 }
@@ -379,75 +353,6 @@ func (r *MetricsRepository) execSingleMetricBatch(
 	}
 
 	return results, nil
-}
-
-func (r *MetricsRepository) GetCachedEntityMetrics(ctx context.Context, profileID, rangeVal, configVersion string) (map[string]any, bool) {
-	fieldKey := metricCacheTeamPrefix(ctx) + rangeVal + ":" + configVersion
-
-	r.cacheMu.Lock()
-	profileCache := r.cache[profileID]
-	entry, ok := profileCache[fieldKey]
-	if ok && time.Now().After(entry.expiresAt) {
-		delete(profileCache, fieldKey)
-		ok = false
-	}
-	r.cacheMu.Unlock()
-	if !ok || len(entry.data) == 0 {
-		return nil, false
-	}
-
-	var cachedMap map[string]any
-	if err := json.Unmarshal(entry.data, &cachedMap); err != nil {
-		r.logger.Warn("failed to unmarshal cached entity metrics",
-			zap.String("profileID", profileID),
-			zap.String("range", rangeVal),
-			zap.Error(err),
-		)
-		return nil, false
-	}
-
-	return cachedMap, true
-}
-
-func (r *MetricsRepository) CacheEntityMetrics(ctx context.Context, profileID, rangeVal, configVersion string, metrics map[string]any) {
-	resultBytes, err := json.Marshal(metrics)
-	if err != nil {
-		r.logger.Warn("failed to marshal entity metrics for caching",
-			zap.String("profileID", profileID),
-			zap.String("range", rangeVal),
-			zap.Error(err),
-		)
-		return
-	}
-
-	fieldKey := metricCacheTeamPrefix(ctx) + rangeVal + ":" + configVersion
-	r.cacheMu.Lock()
-	if r.cache == nil {
-		r.cache = make(map[string]map[string]cachedMetricEntry)
-	}
-	if r.cache[profileID] == nil {
-		r.cache[profileID] = make(map[string]cachedMetricEntry)
-	}
-	r.cache[profileID][fieldKey] = cachedMetricEntry{
-		data:      resultBytes,
-		expiresAt: time.Now().Add(30 * time.Minute),
-	}
-	r.cacheMu.Unlock()
-}
-
-// InvalidateEntityMetrics immediately deletes all cached metrics for a profile
-func (r *MetricsRepository) InvalidateEntityMetrics(_ context.Context, profileID string) error {
-	r.cacheMu.Lock()
-	delete(r.cache, profileID)
-	r.cacheMu.Unlock()
-	return nil
-}
-
-// ClearCache clears all cached entity metrics entries (e.g. after team reassignment).
-func (r *MetricsRepository) ClearCache() {
-	r.cacheMu.Lock()
-	r.cache = make(map[string]map[string]cachedMetricEntry)
-	r.cacheMu.Unlock()
 }
 
 // normalizeMetricParam converts JSON-unmarshaled string slices ([]any) into []string

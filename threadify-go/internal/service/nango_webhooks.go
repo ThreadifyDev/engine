@@ -112,6 +112,8 @@ func (s *NangoService) ingestWebhookDelivery(ctx context.Context, threads Webhoo
 		if err != nil {
 			return err
 		}
+		result.MatchedMappings = len(outputs)
+		outputs, result.Skipped = splitSkippedWebhooks(outputs)
 		for _, output := range outputs {
 			threadID, stepID, err := applyCodeWebhookOutput(ctx, s.store, threads, team, "nango", id, "nango", event, output)
 			if err != nil {
@@ -120,7 +122,6 @@ func (s *NangoService) ingestWebhookDelivery(ctx context.Context, threads Webhoo
 			result.ThreadIDs = append(result.ThreadIDs, threadID)
 			result.StepIDs = append(result.StepIDs, stepID)
 		}
-		result.MatchedMappings = len(outputs)
 		return nil
 	})
 	if err != nil {

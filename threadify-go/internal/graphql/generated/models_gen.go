@@ -3,9 +3,7 @@
 package generated
 
 import (
-	"threadify-go/shared/domain"
-
-	domain1 "github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/scalars"
 )
 
@@ -50,17 +48,15 @@ type ComparisonTimer struct {
 }
 
 type EntityProfile struct {
-	ID              string                `json:"id"`
-	RefKey          string                `json:"refKey"`
-	CompanyID       string                `json:"companyId"`
-	ProfileTypeID   string                `json:"profileTypeId"`
-	ProfileType     *EntityProfileType    `json:"profileType,omitempty"`
-	Name            *string               `json:"name,omitempty"`
-	CreatedAt       string                `json:"createdAt"`
-	LastActiveAt    string                `json:"lastActiveAt"`
-	Metrics         *EntityProfileMetrics `json:"metrics,omitempty"`
-	ComputedMetrics scalars.JSON          `json:"computedMetrics,omitempty"`
-	DeliveryHealth  scalars.JSON          `json:"deliveryHealth,omitempty"`
+	ID            string              `json:"id"`
+	RefKey        string              `json:"refKey"`
+	CompanyID     string              `json:"companyId"`
+	ProfileTypeID string              `json:"profileTypeId"`
+	ProfileType   *EntityProfileType  `json:"profileType,omitempty"`
+	Name          *string             `json:"name,omitempty"`
+	CreatedAt     string              `json:"createdAt"`
+	LastActiveAt  string              `json:"lastActiveAt"`
+	Data          *ProfileDataPayload `json:"data,omitempty"`
 }
 
 type EntityProfileConnection struct {
@@ -69,28 +65,16 @@ type EntityProfileConnection struct {
 	ProfileType *EntityProfileType `json:"profileType,omitempty"`
 }
 
-type EntityProfileMetrics struct {
-	EntityProfileID         string   `json:"entityProfileId"`
-	TotalDeliveries         int      `json:"totalDeliveries"`
-	CompletedSuccessfully   int      `json:"completedSuccessfully"`
-	ValidationViolations    int      `json:"validationViolations"`
-	DeliveryHealthScore     *float64 `json:"deliveryHealthScore,omitempty"`
-	PrevDeliveryHealthScore *float64 `json:"prevDeliveryHealthScore,omitempty"`
-	HealthTrendSlope        *float64 `json:"healthTrendSlope,omitempty"`
-	AverageDeliveryTimeMs   *int     `json:"averageDeliveryTimeMs,omitempty"`
-	LastCalculatedAt        *string  `json:"lastCalculatedAt,omitempty"`
-}
-
 type EntityProfileType struct {
-	ID            string                     `json:"id"`
-	CompanyID     string                     `json:"companyId"`
-	Name          string                     `json:"name"`
-	Type          []string                   `json:"type"`
-	Description   *string                    `json:"description,omitempty"`
-	Team          *TeamRef                   `json:"team"`
-	CreatedAt     string                     `json:"createdAt"`
-	UpdatedAt     string                     `json:"updatedAt"`
-	MetricsConfig []*domain.EntityTypeMetric `json:"metricsConfig,omitempty"`
+	ID          string   `json:"id"`
+	CompanyID   string   `json:"companyId"`
+	Slug        *string  `json:"slug,omitempty"`
+	Name        string   `json:"name"`
+	Type        []string `json:"type"`
+	Description *string  `json:"description,omitempty"`
+	Team        *TeamRef `json:"team"`
+	CreatedAt   string   `json:"createdAt"`
+	UpdatedAt   string   `json:"updatedAt"`
 }
 
 type FlowGraphEdge struct {
@@ -280,6 +264,22 @@ type ProfileBacktestMetric struct {
 	ExplainError *string `json:"explainError,omitempty"`
 }
 
+type ProfileDataPayload struct {
+	Slug         string                `json:"slug"`
+	Name         string                `json:"name"`
+	Version      int                   `json:"version"`
+	Refs         []string              `json:"refs"`
+	RefValue     string                `json:"refValue"`
+	EntityID     *string               `json:"entityId,omitempty"`
+	EntityName   *string               `json:"entityName,omitempty"`
+	CreatedAt    *string               `json:"createdAt,omitempty"`
+	LastActiveAt *string               `json:"lastActiveAt,omitempty"`
+	Range        string                `json:"range"`
+	EvaluatedAt  string                `json:"evaluatedAt"`
+	Sections     []*ProfileSectionData `json:"sections"`
+	Data         scalars.JSON          `json:"data"`
+}
+
 type ProfileDecision struct {
 	Seq             int                     `json:"seq"`
 	InvocationID    *string                 `json:"invocationId,omitempty"`
@@ -328,22 +328,23 @@ type ProfileDefinitionList struct {
 }
 
 type ProfileDefinitionVersion struct {
-	ID          string              `json:"id"`
-	Slug        string              `json:"slug"`
-	Version     int                 `json:"version"`
-	Status      string              `json:"status"`
-	Origin      *string             `json:"origin,omitempty"`
-	GitCommit   *string             `json:"gitCommit,omitempty"`
-	Source      string              `json:"source"`
-	Compiled    string              `json:"compiled"`
-	ContentHash string              `json:"contentHash"`
-	Refs        []string            `json:"refs"`
-	Metrics     []*ProfileMetricDef `json:"metrics"`
-	Overview    scalars.JSON        `json:"overview,omitempty"`
-	CreatedAt   string              `json:"createdAt"`
-	CreatedBy   *string             `json:"createdBy,omitempty"`
-	PublishedAt *string             `json:"publishedAt,omitempty"`
-	PublishedBy *string             `json:"publishedBy,omitempty"`
+	ID          string               `json:"id"`
+	Slug        string               `json:"slug"`
+	Version     int                  `json:"version"`
+	Status      string               `json:"status"`
+	Origin      *string              `json:"origin,omitempty"`
+	GitCommit   *string              `json:"gitCommit,omitempty"`
+	Source      string               `json:"source"`
+	Compiled    string               `json:"compiled"`
+	ContentHash string               `json:"contentHash"`
+	Refs        []string             `json:"refs"`
+	Sections    []*ProfileSectionDef `json:"sections"`
+	Metrics     []*ProfileMetricDef  `json:"metrics"`
+	Overview    scalars.JSON         `json:"overview,omitempty"`
+	CreatedAt   string               `json:"createdAt"`
+	CreatedBy   *string              `json:"createdBy,omitempty"`
+	PublishedAt *string              `json:"publishedAt,omitempty"`
+	PublishedBy *string              `json:"publishedBy,omitempty"`
 }
 
 type ProfileDefinitionWithVersion struct {
@@ -357,10 +358,12 @@ type ProfileDefinitionWithVersions struct {
 }
 
 type ProfileMetricDef struct {
-	Key      string       `json:"key"`
-	Label    string       `json:"label"`
-	Unit     *string      `json:"unit,omitempty"`
-	QueryAst scalars.JSON `json:"queryAst,omitempty"`
+	Key         string       `json:"key"`
+	Section     *string      `json:"section,omitempty"`
+	Label       string       `json:"label"`
+	Description *string      `json:"description,omitempty"`
+	Unit        *string      `json:"unit,omitempty"`
+	QueryAst    scalars.JSON `json:"queryAst,omitempty"`
 }
 
 type ProfileMetricValue struct {
@@ -375,6 +378,20 @@ type ProfileMetricValueRequest struct {
 	Metric  string  `json:"metric"`
 	Window  *string `json:"window,omitempty"`
 	AllTime *bool   `json:"allTime,omitempty"`
+}
+
+type ProfileSectionData struct {
+	Key         string       `json:"key"`
+	Label       string       `json:"label"`
+	Description *string      `json:"description,omitempty"`
+	Data        scalars.JSON `json:"data"`
+}
+
+type ProfileSectionDef struct {
+	Key         string              `json:"key"`
+	Label       string              `json:"label"`
+	Description *string             `json:"description,omitempty"`
+	Fields      []*ProfileMetricDef `json:"fields"`
 }
 
 type ProfileTestInput struct {
@@ -414,20 +431,20 @@ type Query struct {
 }
 
 type Rulebook struct {
-	ID                string                       `json:"id"`
-	Name              string                       `json:"name"`
-	Description       *string                      `json:"description,omitempty"`
-	LatestVersion     int                          `json:"latestVersion"`
-	LiveVersion       *int                         `json:"liveVersion,omitempty"`
-	IsOwner           bool                         `json:"isOwner"`
-	Team              *TeamRef                     `json:"team"`
-	Sharing           *string                      `json:"sharing,omitempty"`
-	SharedWith        []*TeamRef                   `json:"sharedWith"`
-	Deprecation       *domain1.RulebookDeprecation `json:"deprecation,omitempty"`
-	DeprecatedImports []*RulebookImportRef         `json:"deprecatedImports"`
-	UnsharedImports   []*RulebookImportRef         `json:"unsharedImports"`
-	CreatedAt         string                       `json:"createdAt"`
-	UpdatedAt         string                       `json:"updatedAt"`
+	ID                string                      `json:"id"`
+	Name              string                      `json:"name"`
+	Description       *string                     `json:"description,omitempty"`
+	LatestVersion     int                         `json:"latestVersion"`
+	LiveVersion       *int                        `json:"liveVersion,omitempty"`
+	IsOwner           bool                        `json:"isOwner"`
+	Team              *TeamRef                    `json:"team"`
+	Sharing           *string                     `json:"sharing,omitempty"`
+	SharedWith        []*TeamRef                  `json:"sharedWith"`
+	Deprecation       *domain.RulebookDeprecation `json:"deprecation,omitempty"`
+	DeprecatedImports []*RulebookImportRef        `json:"deprecatedImports"`
+	UnsharedImports   []*RulebookImportRef        `json:"unsharedImports"`
+	CreatedAt         string                      `json:"createdAt"`
+	UpdatedAt         string                      `json:"updatedAt"`
 }
 
 type RulebookBacktest struct {
@@ -516,9 +533,9 @@ type RulebookDraftSuggestion struct {
 }
 
 type RulebookImportRef struct {
-	Name        string                       `json:"name"`
-	Version     *int                         `json:"version,omitempty"`
-	Deprecation *domain1.RulebookDeprecation `json:"deprecation,omitempty"`
+	Name        string                      `json:"name"`
+	Version     *int                        `json:"version,omitempty"`
+	Deprecation *domain.RulebookDeprecation `json:"deprecation,omitempty"`
 }
 
 type RulebookList struct {
@@ -683,15 +700,15 @@ type RulebookVersion struct {
 }
 
 type RulebookWithVersion struct {
-	Rulebook *Rulebook              `json:"rulebook"`
-	Version  *RulebookVersion       `json:"version"`
-	Reach    *domain1.RulebookReach `json:"reach"`
+	Rulebook *Rulebook             `json:"rulebook"`
+	Version  *RulebookVersion      `json:"version"`
+	Reach    *domain.RulebookReach `json:"reach"`
 }
 
 type RulebookWithVersions struct {
-	Rulebook *Rulebook              `json:"rulebook"`
-	Versions []*RulebookVersion     `json:"versions"`
-	Reach    *domain1.RulebookReach `json:"reach"`
+	Rulebook *Rulebook             `json:"rulebook"`
+	Versions []*RulebookVersion    `json:"versions"`
+	Reach    *domain.RulebookReach `json:"reach"`
 }
 
 type RulesSdk struct {

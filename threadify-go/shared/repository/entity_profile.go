@@ -219,17 +219,14 @@ func (r *EntityProfileRepo) UpsertNamedProfile(ctx context.Context, candidateID,
 	return &row.profile, nil
 }
 
-// GetProfileWithTypeByID loads an entity profile together with its non-archived profile type,
-// metrics config, and owning team in a single SQL JOIN round-trip.
 func (r *EntityProfileRepo) GetProfileWithTypeByID(ctx context.Context, companyID, profileID string) (*domain.EntityProfile, *domain.EntityProfileType, error) {
 	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	query := `
 		SELECT
 			ep.id, ep.company_id, ep.entity_profile_type_id, ep.name, ep.ref_key, ep.created_at, ep.last_active_at,
-			ept.id, ept.company_id, ept.team_id, ept.name, ept.slug, ept.type,
+			ept.id, ept.company_id, ept.team_id, ept.name, COALESCE(ept.slug, ''), ept.type,
 			COALESCE(ept.description, ''), ept.archived_at, ept.created_at, ept.updated_at,
-			COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL),
-			` + eptMetricsSubquery + `
+			COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL)
 		FROM entity_profile ep
 		JOIN entity_profile_type ept ON ept.id = ep.entity_profile_type_id AND ept.archived_at IS NULL
 		LEFT JOIN teams tm ON tm.id = ept.team_id
@@ -242,43 +239,33 @@ func (r *EntityProfileRepo) GetProfileWithTypeByID(ctx context.Context, companyI
 
 	var p domain.EntityProfile
 	var pt domain.EntityProfileType
-	var metricsRaw []byte
 	if err := r.pool.QueryRow(ctx, query, args...).Scan(
 		&p.ID, &p.CompanyID, &p.ProfileTypeID, &p.Name, &p.RefKey, &p.CreatedAt, &p.LastActiveAt,
 		&pt.ID, &pt.CompanyID, &pt.TeamID, &pt.Name, &pt.Slug, &pt.Type,
 		&pt.Description, &pt.ArchivedAt, &pt.CreatedAt, &pt.UpdatedAt,
 		&pt.TeamName, &pt.TeamSlug, &pt.TeamIsDefault, &pt.TeamDeleted,
-		&metricsRaw,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, nil
 		}
 		return nil, nil, err
 	}
-	metrics, err := decodeEPTMetrics(metricsRaw)
-	if err != nil {
-		return nil, nil, err
-	}
-	pt.Metrics = metrics
 	return &p, &pt, nil
 }
 
-// GetProfileWithTypeByTypeName loads an entity profile by type slug + refKey together with its
-// profile type, metrics config, and owning team in a single SQL JOIN round-trip.
 func (r *EntityProfileRepo) GetProfileWithTypeByTypeName(ctx context.Context, companyID, typeSlug, refKey string) (*domain.EntityProfile, *domain.EntityProfileType, error) {
 	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	query := `
 		SELECT
 			ep.id, ep.company_id, ep.entity_profile_type_id, ep.name, ep.ref_key, ep.created_at, ep.last_active_at,
 			(ept.archived_at IS NULL) AS type_active,
-			ept.id, ept.company_id, ept.team_id, ept.name, ept.slug, ept.type,
+			ept.id, ept.company_id, ept.team_id, ept.name, COALESCE(ept.slug, ''), ept.type,
 			COALESCE(ept.description, ''), ept.archived_at, ept.created_at, ept.updated_at,
-			COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL),
-			` + eptMetricsSubquery + `
+			COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL)
 		FROM entity_profile ep
 		JOIN entity_profile_type ept ON ept.id = ep.entity_profile_type_id
 		LEFT JOIN teams tm ON tm.id = ept.team_id
-		WHERE ep.company_id = $1 AND ept.slug IN ($2, $4) AND ep.ref_key = $3`
+		WHERE ep.company_id = $1 AND (ept.slug IN ($2, $4) OR LOWER(ept.name) = LOWER($2)) AND ep.ref_key = $3`
 	args := []any{companyID, typeSlug, refKey, slug.ToSlug(typeSlug)}
 	if scoped {
 		query += ` AND ept.team_id = $5`
@@ -288,14 +275,12 @@ func (r *EntityProfileRepo) GetProfileWithTypeByTypeName(ctx context.Context, co
 	var p domain.EntityProfile
 	var pt domain.EntityProfileType
 	var typeActive bool
-	var metricsRaw []byte
 	if err := r.pool.QueryRow(ctx, query, args...).Scan(
 		&p.ID, &p.CompanyID, &p.ProfileTypeID, &p.Name, &p.RefKey, &p.CreatedAt, &p.LastActiveAt,
 		&typeActive,
 		&pt.ID, &pt.CompanyID, &pt.TeamID, &pt.Name, &pt.Slug, &pt.Type,
 		&pt.Description, &pt.ArchivedAt, &pt.CreatedAt, &pt.UpdatedAt,
 		&pt.TeamName, &pt.TeamSlug, &pt.TeamIsDefault, &pt.TeamDeleted,
-		&metricsRaw,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, nil
@@ -305,11 +290,6 @@ func (r *EntityProfileRepo) GetProfileWithTypeByTypeName(ctx context.Context, co
 	if !typeActive {
 		return &p, nil, nil
 	}
-	metrics, err := decodeEPTMetrics(metricsRaw)
-	if err != nil {
-		return &p, nil, nil
-	}
-	pt.Metrics = metrics
 	return &p, &pt, nil
 }
 
@@ -332,14 +312,13 @@ func (r *EntityProfileRepo) ListProfilesWithType(ctx context.Context, companyID,
 
 	query := `
 		WITH target_type AS (
-			SELECT ept.id, ept.company_id, ept.team_id, ept.name, ept.slug, ept.type,
+			SELECT ept.id, ept.company_id, ept.team_id, ept.name, COALESCE(ept.slug, '') AS slug, ept.type,
 			       COALESCE(ept.description, '') AS description, ept.archived_at, ept.created_at, ept.updated_at,
 			       COALESCE(tm.name, '') AS team_name, COALESCE(tm.slug, '') AS team_slug,
-			       COALESCE(tm.is_default, false) AS team_is_default, (tm.deleted_at IS NOT NULL) AS team_deleted,
-			       ` + eptMetricsSubquery + `
+			       COALESCE(tm.is_default, false) AS team_is_default, (tm.deleted_at IS NOT NULL) AS team_deleted
 			FROM entity_profile_type ept
 			LEFT JOIN teams tm ON tm.id = ept.team_id
-			WHERE ept.company_id = $1 AND ept.slug IN ($2, $7) AND ept.archived_at IS NULL` + teamClause + `
+			WHERE ept.company_id = $1 AND (ept.slug IN ($2, $7) OR LOWER(ept.name) = LOWER($2)) AND ept.archived_at IS NULL` + teamClause + `
 			LIMIT 1
 		),
 		matched_profiles AS (
@@ -368,7 +347,7 @@ func (r *EntityProfileRepo) ListProfilesWithType(ctx context.Context, companyID,
 		SELECT
 			tt.id, tt.company_id, tt.team_id, tt.name, tt.slug, tt.type,
 			tt.description, tt.archived_at, tt.created_at, tt.updated_at,
-			tt.team_name, tt.team_slug, tt.team_is_default, tt.team_deleted, tt.metrics_json,
+			tt.team_name, tt.team_slug, tt.team_is_default, tt.team_deleted,
 			mp.id, mp.company_id, mp.entity_profile_type_id, mp.name, mp.ref_key, mp.created_at, mp.last_active_at,
 			COALESCE(mp.total_count, (SELECT cnt FROM total_when_empty))::int
 		FROM target_type tt
@@ -387,16 +366,11 @@ func (r *EntityProfileRepo) ListProfilesWithType(ctx context.Context, companyID,
 		total   int
 	)
 	for rows.Next() {
-		curPT, metricsRaw, profile, rowTotal, err := scanProfileWithTypeRow(rows)
+		curPT, profile, rowTotal, err := scanProfileWithTypeRow(rows)
 		if err != nil {
 			return nil, 0, nil, err
 		}
 		if pt == nil {
-			metrics, err := decodeEPTMetrics(metricsRaw)
-			if err != nil {
-				return nil, 0, nil, err
-			}
-			curPT.Metrics = metrics
 			pt = &curPT
 		}
 		total = rowTotal
@@ -410,10 +384,9 @@ func (r *EntityProfileRepo) ListProfilesWithType(ctx context.Context, companyID,
 	return results, total, pt, nil
 }
 
-func scanProfileWithTypeRow(rows pgx.Rows) (domain.EntityProfileType, []byte, *domain.EntityProfile, int, error) {
+func scanProfileWithTypeRow(rows pgx.Rows) (domain.EntityProfileType, *domain.EntityProfile, int, error) {
 	var (
 		curPT                                 domain.EntityProfileType
-		metricsRaw                            []byte
 		pID, pCompID, pTypeID, pName, pRefKey *string
 		pCreatedAt, pLastActiveAt             *time.Time
 		rowTotal                              int
@@ -421,14 +394,14 @@ func scanProfileWithTypeRow(rows pgx.Rows) (domain.EntityProfileType, []byte, *d
 	if err := rows.Scan(
 		&curPT.ID, &curPT.CompanyID, &curPT.TeamID, &curPT.Name, &curPT.Slug, &curPT.Type,
 		&curPT.Description, &curPT.ArchivedAt, &curPT.CreatedAt, &curPT.UpdatedAt,
-		&curPT.TeamName, &curPT.TeamSlug, &curPT.TeamIsDefault, &curPT.TeamDeleted, &metricsRaw,
+		&curPT.TeamName, &curPT.TeamSlug, &curPT.TeamIsDefault, &curPT.TeamDeleted,
 		&pID, &pCompID, &pTypeID, &pName, &pRefKey, &pCreatedAt, &pLastActiveAt,
 		&rowTotal,
 	); err != nil {
-		return curPT, nil, nil, 0, fmt.Errorf("scan profiles with type: %w", err)
+		return curPT, nil, 0, fmt.Errorf("scan profiles with type: %w", err)
 	}
 	if pID == nil {
-		return curPT, metricsRaw, nil, rowTotal, nil
+		return curPT, nil, rowTotal, nil
 	}
 	profile := &domain.EntityProfile{
 		ID:            *pID,
@@ -439,7 +412,7 @@ func scanProfileWithTypeRow(rows pgx.Rows) (domain.EntityProfileType, []byte, *d
 		CreatedAt:     *pCreatedAt,
 		LastActiveAt:  *pLastActiveAt,
 	}
-	return curPT, metricsRaw, profile, rowTotal, nil
+	return curPT, profile, rowTotal, nil
 }
 
 func derefString(p *string) string {

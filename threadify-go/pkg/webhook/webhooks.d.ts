@@ -2,7 +2,7 @@
 //
 // Author inbound provider webhook handlers in TypeScript under `threadify/webhooks/*.webhook.ts`.
 // The Engine filters events from connected providers (such as Fused or Nango) server-side to the exact `on` list —
-// every delivered event must return a thread step contribution (client-side event dropping is not permitted).
+// each delivered event either records a step or is skipped with a reason. Returning nothing is an error, so events are never lost silently.
 
 declare module "@threadify/webhooks" {
   /**
@@ -45,9 +45,12 @@ declare module "@threadify/webhooks" {
         label?: string;
       }
     | {
-        /** Thread key (`threadify.thread_key`) used by SDK `startThread({ threadKey })` or OTel spans. */
+        /** Thread key (`threadify.thread_key`) used by SDK `thread(key)` or OTel spans. */
         key: string;
-        /** Optional rulebook name used only when no matching active thread exists yet and a new thread is started. */
+        /**
+         * Rulebook used only when this event starts the thread. If your code opens the same key with a rulebook,
+         * name the same one here: an event can arrive first, and a thread's rulebook can't be changed later.
+         */
         rulebook?: string;
         /** Optional display label used only when a new thread is started. */
         label?: string;
@@ -77,11 +80,9 @@ declare module "@threadify/webhooks" {
     readonly raw: Readonly<Record<string, any>>;
   }
 
-  /**
-   * Non-nullable step contribution returned by `handle(event)`.
-   * Every subscribed event must contribute a step onto a thread (no `null` / client-side dropping).
-   */
+  /** Records a step on a thread. */
   export interface WebhookStepResult {
+    skip?: never;
     /** Step name recorded on the thread ledger (e.g. `"charge_disputed"`). */
     step: string;
     /** Recorded step status (defaults to `"success"`). */
@@ -93,6 +94,18 @@ declare module "@threadify/webhooks" {
     /** Optional business refs attached to the thread (e.g. `{ stripe_charge_id: "ch_123" }`). */
     refs?: Record<string, string>;
   }
+
+  /**
+   * Ignores the event on purpose: no thread is started and no step is recorded.
+   * The reason is logged with the delivery, which counts as handled and is not retried.
+   */
+  export interface WebhookSkipResult {
+    /** Why this event isn't relevant, e.g. `"not an admin user"`. Keep personal data out of it. */
+    skip: string;
+    step?: never;
+  }
+
+  export type WebhookResult = WebhookStepResult | WebhookSkipResult;
 
   type EventUnion<On> = On extends readonly (infer Item)[]
     ? Extract<Item, string>
@@ -110,8 +123,8 @@ declare module "@threadify/webhooks" {
      * Connected providers filter server-side to these exact events; wildcards (`*`) are not allowed.
      */
     on: On;
-    /** Maps each delivered webhook event into a thread step contribution. */
-    handle(event: DistributedWebhookEvent<EventUnion<On>>): WebhookStepResult;
+    /** Turns each delivered event into a step, or skips it with a reason. */
+    handle(event: DistributedWebhookEvent<EventUnion<On>>): WebhookResult;
   }
 
   export interface WebhookDefinition {

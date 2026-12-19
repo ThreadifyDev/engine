@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"time"
 
 	sharedauth "threadify-go/shared/auth"
@@ -147,29 +148,37 @@ func setIfNonEmpty(vars map[string]interface{}, key, val string) {
 
 func registerMCPEntityProfileTool(mcpSrv *mcp.Server, port int, direct http.Handler) {
 	type GetEntityProfileArgs struct {
-		RefKey string `json:"refKey" jsonschema_description:"REQUIRED: The customer/partner identifier (e.g., 'CUST-4981', 'user_123'). Use this alongside 'type'."`
-		Type   string `json:"type" jsonschema_description:"REQUIRED: The profile type (e.g., 'Customer profile', 'Partner'). Use this alongside 'refKey'."`
-		Range  string `json:"range,omitempty" jsonschema_description:"Optional. Time range for computed metrics. Allowed: '7d', '30d', '90d'. Defaults to '7d'."`
+		RefKey   string   `json:"refKey" jsonschema_description:"REQUIRED: The entity identifier (e.g., 'CUST-4981', 'user_123'). Use this alongside 'type'."`
+		Type     string   `json:"type" jsonschema_description:"REQUIRED: The profile slug or type name (e.g., 'customers', 'vendors'). Use this alongside 'refKey'."`
+		Sections []string `json:"sections,omitempty" jsonschema_description:"Optional section keys to fetch. Omit to fetch all sections."`
+		Range    string   `json:"range,omitempty" jsonschema_description:"Optional time range: '7d', '30d', '90d', or 'all' (default '30d')."`
 	}
 	mcp.AddTool(mcpSrv, &mcp.Tool{
 		Name:        "get_entity_profile",
-		Description: "Get full entity profile including computed metrics, health score, and delivery intelligence",
+		Description: "Get an entity profile and its evaluated sectioned execution data.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args GetEntityProfileArgs) (*mcp.CallToolResult, any, error) {
 		vars := map[string]interface{}{}
 		setIfNonEmpty(vars, "refKey", args.RefKey)
 		setIfNonEmpty(vars, "type", args.Type)
-		rangeVal := args.Range
+		if len(args.Sections) > 0 {
+			vars["sections"] = args.Sections
+		}
+		rangeVal := strings.TrimSpace(args.Range)
 		if rangeVal == "" {
-			rangeVal = "7d"
+			rangeVal = "30d"
 		}
 		vars["range"] = rangeVal
 		return graphQLQuery(ctx, port, direct,
-			`query ($refKey: String, $type: String, $range: String) {
+			`query ($refKey: String, $type: String, $sections: [String!], $range: String) {
 				entityProfile(refKey: $refKey, type: $type) {
 					id refKey name createdAt lastActiveAt
-					metrics { totalDeliveries completedSuccessfully validationViolations deliveryHealthScore prevDeliveryHealthScore healthTrendSlope averageDeliveryTimeMs }
-					computedMetrics(range: $range)
+					profileType { id slug name type description }
+					data(sections: $sections, range: $range) {
+						slug name version range evaluatedAt
+						sections { key label description data }
+						data
+					}
 				}
 			}`,
 			vars,

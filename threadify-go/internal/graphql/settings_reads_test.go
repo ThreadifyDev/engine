@@ -26,9 +26,8 @@ type stubSettingsReads struct {
 	err            error
 	gotNangoTeam   string
 	gotMinimal     bool
-	gotLevel       string
-	gotCodeType    string
-	gotProfileType string
+	gotLevel    string
+	gotCodeType string
 }
 
 func (s *stubSettingsReads) NangoConnector(_ context.Context, team string) (any, error) {
@@ -47,10 +46,6 @@ func (s *stubSettingsReads) Roles(_ context.Context, level string) (any, error) 
 }
 func (s *stubSettingsReads) CodeSamples(_ context.Context, codeType string) (any, error) {
 	s.gotCodeType = codeType
-	return s.result, s.err
-}
-func (s *stubSettingsReads) EntityProfileView(_ context.Context, typeID string) (any, error) {
-	s.gotProfileType = typeID
 	return s.result, s.err
 }
 
@@ -172,8 +167,4 @@ func TestSettingsReadResolverArgumentsAndOriginContext(t *testing.T) {
 	_, err = q.CodeSamples(ctx, &codeType)
 	require.NoError(t, err)
 	require.Equal(t, "custom_type", stub.gotCodeType)
-
-	_, err = q.EntityProfileView(ctx, "  type-123  ")
-	require.NoError(t, err)
-	require.Equal(t, "type-123", stub.gotProfileType)
 }

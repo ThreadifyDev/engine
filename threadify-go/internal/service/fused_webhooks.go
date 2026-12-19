@@ -248,6 +248,7 @@ func (s *FusedService) IngestWebhookEvent(
 		}, nil
 	}
 
+	codeOutputs, skipped := splitSkippedWebhooks(codeOutputs)
 	threadIDs, stepIDs, err := s.applyWebhookTargets(ctx, ingestCtx, threads, team, deliveryID, resolvedServiceSlug, eventName, codeOutputs, mappings, payload)
 	if err != nil {
 		return nil, err
@@ -262,6 +263,7 @@ func (s *FusedService) IngestWebhookEvent(
 		MatchedMappings: totalMatched,
 		ThreadIDs:       threadIDs,
 		StepIDs:         stepIDs,
+		Skipped:         skipped,
 	}, nil
 }
 

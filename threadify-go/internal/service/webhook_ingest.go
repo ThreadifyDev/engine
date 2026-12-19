@@ -28,6 +28,28 @@ type WebhookIngestResult struct {
 	MatchedMappings int      `json:"matchedMappings"`
 	ThreadIDs       []string `json:"threadIds"`
 	StepIDs         []string `json:"stepIds"`
+	// Skipped lists handlers that chose to ignore this event, with their reasons.
+	Skipped []SkippedWebhook `json:"skipped,omitempty"`
+}
+
+// SkippedWebhook is one handler's `{ skip: "reason" }` result.
+type SkippedWebhook struct {
+	Handler string `json:"handler"`
+	Reason  string `json:"reason"`
+}
+
+// splitSkippedWebhooks separates the steps to record from the events handlers ignored.
+func splitSkippedWebhooks(outputs []ExecutedWebhookOutput) ([]ExecutedWebhookOutput, []SkippedWebhook) {
+	var record []ExecutedWebhookOutput
+	var skipped []SkippedWebhook
+	for _, o := range outputs {
+		if o.Output != nil && o.Output.Skip != "" {
+			skipped = append(skipped, SkippedWebhook{Handler: o.HandlerName, Reason: o.Output.Skip})
+			continue
+		}
+		record = append(record, o)
+	}
+	return record, skipped
 }
 
 type webhookIngestContext struct {

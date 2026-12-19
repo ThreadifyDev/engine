@@ -17,7 +17,6 @@ import (
 
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/dto"
-	"github.com/threadify/engine/internal/repository/postgres"
 )
 
 type teamAssignTarget struct {
@@ -33,23 +32,19 @@ func (t teamAssignTarget) resolved() string {
 }
 
 type teamHandlers struct {
-	pool        *pgxpool.Pool
-	svcs        *services
-	metricsRepo *postgres.MetricsRepository
+	pool *pgxpool.Pool
+	svcs *services
 }
 
 func (h *teamHandlers) invalidateCaches() {
-	if h.metricsRepo != nil {
-		h.metricsRepo.ClearCache()
-	}
 	if h.svcs != nil && h.svcs.rulebookAPI != nil {
 		h.svcs.rulebookAPI.InvalidateLiveCache()
 	}
 }
 
-func mountTeamRoutes(v1 *gin.RouterGroup, inf *infra, svcs *services, metricsRepo *postgres.MetricsRepository, roles *rbac.Loader) {
+func mountTeamRoutes(v1 *gin.RouterGroup, inf *infra, svcs *services, roles *rbac.Loader) {
 	guard := func(permission string) gin.HandlerFunc { return managementPermission(roles, permission) }
-	h := &teamHandlers{pool: inf.db.Pool, svcs: svcs, metricsRepo: metricsRepo}
+	h := &teamHandlers{pool: inf.db.Pool, svcs: svcs}
 
 	v1.POST("/teams", guard("team.create"), h.createTeam)
 	v1.PUT("/teams/:id", guard("team.update"), h.updateTeam)

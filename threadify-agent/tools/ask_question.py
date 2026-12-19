@@ -3,7 +3,7 @@ from typing import Any
 from harnest.agent import client_tool
 
 
-@client_tool
+@client_tool(timeout_seconds=1800)
 def ask_question(question: str, options: list[str] | None = None, multiple: bool = False) -> dict[str, Any]:
     """Ask the user a focused question in an interactive chat card and await their answer.
 

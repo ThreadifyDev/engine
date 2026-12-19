@@ -205,7 +205,7 @@ func registerMCPListEntityProfileTypesTool(mcpSrv *mcp.Server, port int, direct 
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ ListEntityProfileTypesArgs) (*mcp.CallToolResult, any, error) {
 		return graphQLQuery(ctx, port, direct,
-			`query { entityProfileTypes { id name type description } }`,
+			`query { entityProfileTypes { id slug name type description } }`,
 			map[string]interface{}{},
 		)
 	})

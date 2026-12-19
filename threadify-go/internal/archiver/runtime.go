@@ -44,7 +44,7 @@ type runtimeStream struct {
 	healthy                atomic.Bool
 }
 
-func NewRuntime(js JetStreamPublisher, db DBExecer, metrics MetricsInvalidator, cfg *config.Config, logger *zap.Logger, retainedGuard ...bool) (*Runtime, error) {
+func NewRuntime(js JetStreamPublisher, db DBExecer, cfg *config.Config, logger *zap.Logger, retainedGuard ...bool) (*Runtime, error) {
 	size, interval, err := validateRuntimeParams(js, db, cfg)
 	if err != nil {
 		return nil, err
@@ -52,7 +52,7 @@ func NewRuntime(js JetStreamPublisher, db DBExecer, metrics MetricsInvalidator, 
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	general, err := NewNATSConsumer(js, db, metrics, size, interval, "archiver", cfg, logger)
+	general, err := NewNATSConsumer(js, db, size, interval, "archiver", cfg, logger)
 	if err != nil {
 		return nil, err
 	}

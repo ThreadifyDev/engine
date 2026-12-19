@@ -497,7 +497,7 @@ func (s *WebhookService) TestWebhook(ctx context.Context, companyID string, req 
 }
 
 func (s *WebhookService) dryRunResolveThread(ctx context.Context, companyID, teamRef string, out *webhook.StepOutput) *WebhookThreadResolution {
-	if out == nil {
+	if out == nil || out.Skip != "" {
 		return nil
 	}
 	refKey := strings.TrimSpace(out.Thread.RefKey)
@@ -588,6 +588,14 @@ func (s *WebhookService) ExecuteLiveForEvent(
 		})
 		if execErr != nil {
 			return nil, execErr
+		}
+		if out.Skip != "" {
+			s.logger.Info("webhook event skipped by handler",
+				zap.String("team_id", teamID),
+				zap.String("handler", rec.Handler.Name),
+				zap.String("event", fullEventName),
+				zap.String("delivery_id", deliveryID),
+				zap.String("reason", out.Skip))
 		}
 		outputs = append(outputs, ExecutedWebhookOutput{
 			HandlerName: rec.Handler.Name,

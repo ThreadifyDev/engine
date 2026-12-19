@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,45 +21,12 @@ func NewEntityProfileTypeRepository(pool *pgxpool.Pool) *EntityProfileTypeRepo {
 	return &EntityProfileTypeRepo{pool: pool}
 }
 
-const eptMetricsSubquery = `
-	COALESCE((
-		SELECT jsonb_agg(jsonb_build_object(
-			'id', m.id,
-			'key', m.metric_key,
-			'name', m.name,
-			'unit', COALESCE(m.unit, ''),
-			'groupBy', COALESCE(m.query_ast->'groupBy', '[]'::jsonb),
-			'sql', m.compiled_sql,
-			'params', m.bound_params
-		) ORDER BY m.metric_key)
-		FROM entity_profile_type_metrics m
-		WHERE m.entity_profile_type_id = ept.id
-	), '[]'::jsonb) AS metrics_json`
-
-func decodeEPTMetrics(raw []byte) ([]domain.EntityTypeMetric, error) {
-	var rows []struct {
-		domain.EntityTypeMetric
-		SQL    string         `json:"sql"`
-		Params map[string]any `json:"params"`
-	}
-	if err := json.Unmarshal(raw, &rows); err != nil {
-		return nil, fmt.Errorf("decode profile type metrics: %w", err)
-	}
-	metrics := make([]domain.EntityTypeMetric, len(rows))
-	for i, row := range rows {
-		metrics[i] = row.EntityTypeMetric
-		metrics[i].SQL, metrics[i].Params = row.SQL, row.Params
-	}
-	return metrics, nil
-}
-
 func (r *EntityProfileTypeRepo) GetProfileTypesByCompanyID(ctx context.Context, companyID string) ([]*domain.EntityProfileType, error) {
 	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	query := `
-		SELECT ept.id, ept.company_id, ept.team_id, ept.name, ept.slug, ept.type,
+		SELECT ept.id, ept.company_id, ept.team_id, ept.name, COALESCE(ept.slug, ''), ept.type,
 		       COALESCE(ept.description, '') AS description, ept.archived_at, ept.created_at, ept.updated_at,
-		       COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL),
-		       ` + eptMetricsSubquery + `
+		       COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL)
 		FROM entity_profile_type ept
 		LEFT JOIN teams tm ON tm.id = ept.team_id
 		WHERE ept.company_id = $1 AND ept.archived_at IS NULL
@@ -81,7 +47,6 @@ func (r *EntityProfileTypeRepo) GetProfileTypesByCompanyID(ctx context.Context, 
 	var profileTypes []*domain.EntityProfileType
 	for rows.Next() {
 		var pt domain.EntityProfileType
-		var metricsRaw []byte
 		if err := rows.Scan(
 			&pt.ID,
 			&pt.CompanyID,
@@ -97,15 +62,9 @@ func (r *EntityProfileTypeRepo) GetProfileTypesByCompanyID(ctx context.Context, 
 			&pt.TeamSlug,
 			&pt.TeamIsDefault,
 			&pt.TeamDeleted,
-			&metricsRaw,
 		); err != nil {
 			return nil, fmt.Errorf("get entity profile types: scan: %w", err)
 		}
-		metrics, err := decodeEPTMetrics(metricsRaw)
-		if err != nil {
-			return nil, err
-		}
-		pt.Metrics = metrics
 		profileTypes = append(profileTypes, &pt)
 	}
 	if err := rows.Err(); err != nil {
@@ -117,10 +76,9 @@ func (r *EntityProfileTypeRepo) GetProfileTypesByCompanyID(ctx context.Context, 
 func (r *EntityProfileTypeRepo) GetProfileTypeByID(ctx context.Context, profileTypeID string) (*domain.EntityProfileType, error) {
 	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	query := `
-		SELECT ept.id, ept.company_id, ept.team_id, ept.name, ept.slug, ept.type,
+		SELECT ept.id, ept.company_id, ept.team_id, ept.name, COALESCE(ept.slug, ''), ept.type,
 		       COALESCE(ept.description, '') AS description, ept.archived_at, ept.created_at, ept.updated_at,
-		       COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL),
-		       ` + eptMetricsSubquery + `
+		       COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL)
 		FROM entity_profile_type ept
 		LEFT JOIN teams tm ON tm.id = ept.team_id
 		WHERE ept.id = $1 AND ept.archived_at IS NULL
@@ -131,7 +89,6 @@ func (r *EntityProfileTypeRepo) GetProfileTypeByID(ctx context.Context, profileT
 		args = append(args, teamID)
 	}
 	var pt domain.EntityProfileType
-	var metricsRaw []byte
 	if err := r.pool.QueryRow(ctx, query, args...).Scan(
 		&pt.ID,
 		&pt.CompanyID,
@@ -147,23 +104,15 @@ func (r *EntityProfileTypeRepo) GetProfileTypeByID(ctx context.Context, profileT
 		&pt.TeamSlug,
 		&pt.TeamIsDefault,
 		&pt.TeamDeleted,
-		&metricsRaw,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, serror.ErrEntityProfileTypeNotFound
 		}
 		return nil, fmt.Errorf("get entity profile type by id: %w", err)
 	}
-	metrics, err := decodeEPTMetrics(metricsRaw)
-	if err != nil {
-		return nil, err
-	}
-	pt.Metrics = metrics
 	return &pt, nil
 }
 
-// ArchiveProfileTypeBySlug archives a non-archived profile type by slug in a single SQL CTE,
-// distinguishing not-found from caller team-scope denial.
 func (r *EntityProfileTypeRepo) ArchiveProfileTypeBySlug(ctx context.Context, companyID, slug string) (bool, error) {
 	callerTeam, restricted := sharedauth.CallerTeamScope(ctx)
 	callerTeam = strings.TrimSpace(callerTeam)

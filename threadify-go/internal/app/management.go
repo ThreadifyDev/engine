@@ -15,7 +15,6 @@ import (
 	ms "threadify-go/shared/management/service"
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/registry"
-	sharedrepo "threadify-go/shared/repository"
 )
 
 //go:embed code_samples.json
@@ -24,12 +23,11 @@ var managementCodeSamples []byte
 // managementHandlers are the management services, on the Engine's PostgreSQL
 // pool. Their writes are REST routes; their reads are GraphQL queries.
 type managementHandlers struct {
-	profileView *mh.ProfileViewHandler
-	profile     *mh.EntityProfileTypeHandler
-	user        *mh.UserHandler
-	account     *mh.ServiceAccountHandler
-	key         *mh.APIKeyHandler
-	role        *mh.RoleHandler
+	profile *mh.EntityProfileTypeHandler
+	user    *mh.UserHandler
+	account *mh.ServiceAccountHandler
+	key     *mh.APIKeyHandler
+	role    *mh.RoleHandler
 }
 
 func newManagementHandlers(inf *infra, repos *repositories, roles *rbac.Loader, logger *zap.Logger) *managementHandlers {
@@ -39,12 +37,11 @@ func newManagementHandlers(inf *infra, repos *repositories, roles *rbac.Loader, 
 	accounts := mr.NewServiceAccountRepository(inf.db.Pool)
 	keys := mr.NewAPIKeyRepository(inf.db.Pool)
 	return &managementHandlers{
-		profileView: mh.NewProfileViewHandler(sharedrepo.NewProfileViewRepository(inf.db.Pool), roles),
-		profile:     mh.NewEntityProfileTypeHandler(ms.NewEntityProfileTypeService(repos.entityProfileType, logger)),
-		user:        mh.NewUserHandler(ms.NewUserService(users, companies, userRoles, nil, nil, nil, logger)),
-		account:     mh.NewServiceAccountHandler(ms.NewServiceAccountService(logger, accounts, userRoles), roles),
-		key:         mh.NewAPIKeyHandler(ms.NewAPIKeyService(keys, accounts, userRoles, managementRoleNames{roles}, logger)),
-		role:        mh.NewRoleHandler(roles),
+		profile: mh.NewEntityProfileTypeHandler(ms.NewEntityProfileTypeService(repos.entityProfileType, logger)),
+		user:    mh.NewUserHandler(ms.NewUserService(users, companies, userRoles, nil, nil, nil, logger)),
+		account: mh.NewServiceAccountHandler(ms.NewServiceAccountService(logger, accounts, userRoles), roles),
+		key:     mh.NewAPIKeyHandler(ms.NewAPIKeyService(keys, accounts, userRoles, managementRoleNames{roles}, logger)),
+		role:    mh.NewRoleHandler(roles),
 	}
 }
 

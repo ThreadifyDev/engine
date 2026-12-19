@@ -8,5 +8,3 @@ import (
 type TokenClaims = sharedauth.TokenClaims
 
 type EntityProfileType = shareddomain.EntityProfileType
-
-type EntityTypeMetric = shareddomain.EntityTypeMetric

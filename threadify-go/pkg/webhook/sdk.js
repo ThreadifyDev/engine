@@ -136,7 +136,7 @@
           whName +
           '" returned ' +
           String(out) +
-          "; client-side event dropping is not allowed — every subscribed event must return a { step, ... } result"
+          '; return { step, ... } to record the event, or { skip: "why" } to ignore it on purpose'
       );
     }
     if (typeof out.then === "function") {
@@ -144,6 +144,15 @@
     }
     if (!isPlainObject(out)) {
       throw new TypeError('Webhook "' + whName + '" handle(event) must return a plain object');
+    }
+    if (out.skip !== undefined) {
+      if (typeof out.skip !== "string" || !out.skip.trim()) {
+        throw new TypeError('Webhook "' + whName + '" skip must be a non-empty reason');
+      }
+      if (out.step !== undefined) {
+        throw new TypeError('Webhook "' + whName + '" result cannot set both skip and step');
+      }
+      return { skip: out.skip.trim().slice(0, 500) };
     }
     if (typeof out.step !== "string" || !out.step.trim()) {
       throw new TypeError('Webhook "' + whName + '" result requires a non-empty step string');
@@ -176,7 +185,7 @@
           out.thread.value === undefined || out.thread.value === null ? "" : String(out.thread.value).trim();
         if (!refVal) {
           throw new TypeError(
-            'Webhook "' + whName + '" thread.value must be a non-empty string when thread.ref is set'
+            'Webhook "' + whName + '" thread.value is empty; when the payload has no ID, return { skip: "why" } or leave out thread to start a new one'
           );
         }
         threadOut.refKey = out.thread.ref.trim();

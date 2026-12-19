@@ -27,8 +27,6 @@ autobind:
 models:
   RequiredStep:
     model: github.com/threadify/engine/pkg/rulebook.RequiredStep
-  EntityTypeMetricConfig:
-    model: threadify-go/shared/domain.EntityTypeMetric
   Team:
     fields:
       members:
@@ -45,9 +43,7 @@ models:
         resolver: true
   EntityProfile:
     fields:
-      computedMetrics:
-        resolver: true
-      deliveryHealth:
+      data:
         resolver: true
   RulebookImporter:
     fields:

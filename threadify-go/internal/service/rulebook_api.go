@@ -1035,13 +1035,15 @@ func (s *RulebookAPIService) backtestRulebookWithThreads(
 
 	const maxExamples = 25
 	depImports, depWarnings := s.collectDeprecatedImports(ctx, companyID, candidate, overrides)
+	warnings := append([]string(nil), depWarnings...)
+	warnings = append(warnings, collectFailedOnlyRuleWarnings(candidate)...)
 	resp := BacktestRulebookResponse{
 		Rulebook:          candidate.Name,
 		BaselineVersion:   baselineVer,
 		OverridesUsed:     overridesUsed,
 		Examples:          make([]BacktestThreadExample, 0),
 		DeprecatedImports: depImports,
-		Warnings:          depWarnings,
+		Warnings:          warnings,
 	}
 
 	relProvider, _ := s.backtest.(backtestRelationProvider)
@@ -1058,6 +1060,22 @@ func (s *RulebookAPIService) backtestRulebookWithThreads(
 		resp.Warnings = append(resp.Warnings, "Some historical steps lacked recorded profile decision evidence and were marked unavailable; current profile values were not substituted.")
 	}
 	return 200, resp
+}
+
+func collectFailedOnlyRuleWarnings(rb *rulebook.Rulebook) []string {
+	if rb == nil {
+		return nil
+	}
+	var warnings []string
+	for _, r := range rb.Rules {
+		if r.After != nil && r.After.StepStatus == "failed" {
+			warnings = append(warnings, fmt.Sprintf(
+				`Rule %q waits on step status "failed" only; returned Go errors and thrown exceptions record status "error". Use status: "*" and check step?.status === "failed" || step?.status === "error" in check() to catch both.`,
+				r.Name,
+			))
+		}
+	}
+	return warnings
 }
 
 type rulebookAPIDraftImportValidator struct {

@@ -213,16 +213,20 @@ func newThreadRun(item postgres.BacktestThreadData) *threadRun {
 	for _, st := range latestRetries(item.Steps) {
 		run.retries += st
 	}
-	stepFailed := false
-	for _, status := range latest {
-		if strings.EqualFold(status, "failed") {
-			stepFailed = true
-		}
-	}
+	stepFailed := hasFailedStep(latest)
 	status := item.Thread.Status
 	run.failing = status == domain.ThreadStatusFailed || status == domain.ThreadStatusCancelled || stepFailed
 	run.clean = status == domain.ThreadStatusCompleted && !stepFailed
 	return run
+}
+
+func hasFailedStep(latest map[string]string) bool {
+	for _, status := range latest {
+		if strings.EqualFold(status, StepStatusFailed) || strings.EqualFold(status, StepStatusError) {
+			return true
+		}
+	}
+	return false
 }
 
 // latestRetries is each step's retry count as of its last record.

@@ -296,3 +296,19 @@ func TestCodeRulebookUploads(t *testing.T) {
 	require.Equal(t, refundsRulebook, stored.Content)
 	require.Equal(t, "code", resp.(RulebookResponse).RulebookVersion.SourceFormat)
 }
+
+func TestCollectFailedOnlyRuleWarnings(t *testing.T) {
+	rb := &rulebook.Rulebook{
+		Name: "orders",
+		Rules: []rulebook.Rule{
+			{Name: "Wait on failed only", After: &rulebook.AfterSpec{Steps: []string{"ship_order"}, StepStatus: "failed", Wait: "5m"}},
+			{Name: "Wait on any status", After: &rulebook.AfterSpec{Steps: []string{"ship_order"}, StepStatus: "*", Wait: "5m"}},
+			{Name: "Wait on success", After: &rulebook.AfterSpec{Steps: []string{"ship_order"}, StepStatus: "success", Wait: "5m"}},
+		},
+	}
+	warnings := collectFailedOnlyRuleWarnings(rb)
+	require.Len(t, warnings, 1)
+	require.Contains(t, warnings[0], `Rule "Wait on failed only"`)
+	require.Contains(t, warnings[0], `"error"`)
+}
+

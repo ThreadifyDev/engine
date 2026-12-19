@@ -46,7 +46,7 @@ func testRuntime(t *testing.T) (*Runtime, *MockJetStreamPublisher, *gomock.Contr
 	cfg.NATS.ArchiverMaxDeliver = -1
 	cfg.NATS.ArchiverAckWaitSeconds = 30
 	js := NewMockJetStreamPublisher(ctrl)
-	r, err := NewRuntime(js, NewMockDBExecer(ctrl), nil, cfg, zap.NewNop())
+	r, err := NewRuntime(js, NewMockDBExecer(ctrl), cfg, zap.NewNop())
 	require.NoError(t, err)
 	return r, js, ctrl
 }
