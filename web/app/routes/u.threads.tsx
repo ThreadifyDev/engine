@@ -1,8 +1,9 @@
 import { useNavigate, useSearchParams } from 'react-router';
 import Alert from '~/components/Alert';
 import { useState, useEffect, useRef } from 'react';
-import { Search, Calendar, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
+import { Search, Calendar, Trash2 } from 'lucide-react';
 import WorkspacePage from '~/components/WorkspacePage';
+import Pagination, { parsePageParam } from '~/components/Pagination';
 import ThreadSearchFilters, {
   hasActiveThreadFilters,
   type ThreadSearchFilterState,
@@ -72,7 +73,7 @@ export default function ThreadsPage() {
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [currentPage, setCurrentPage] = useState(() => parseInt(searchParams.get('page') || '1', 10) || 1);
+  const [currentPage, setCurrentPage] = useState(() => parsePageParam(searchParams.get('page')));
   const [totalResults, setTotalResults] = useState(0);
   const [activeFilter, setActiveFilter] = useState<DeleteThreadsFilter>({});
   const [isThreadIdLookup, setIsThreadIdLookup] = useState(false);
@@ -85,7 +86,7 @@ export default function ThreadsPage() {
   // Execute search once per URL search-param state (handles mount + browser back/forward + submitted filters)
   useEffect(() => {
     const params = new URLSearchParams(searchParamsKey);
-    const page = parseInt(params.get('page') || '1', 10) || 1;
+    const page = parsePageParam(params.get('page'));
     const restored = filtersFromSearchParams(params);
     setFilters(restored);
     void executeSearch(page, restored);
@@ -375,11 +376,13 @@ export default function ThreadsPage() {
                     }}
                   />
                   {(currentPage > 1 || totalResults > resultsPerPage) && (
-                    <PaginationControls
-                      currentPage={currentPage}
-                      totalResults={totalResults}
-                      resultsPerPage={resultsPerPage}
+                    <Pagination
+                      page={currentPage}
+                      pageSize={resultsPerPage}
+                      total={totalResults}
                       onPageChange={(page) => performAdvancedSearch(page, lastExecutedFiltersRef.current)}
+                      itemLabel="results"
+                      variant="standalone"
                     />
                   )}
                   {(searchResults.length > 0 || hasActiveThreadFilters(lastExecutedFiltersRef.current)) && (
@@ -404,52 +407,6 @@ export default function ThreadsPage() {
         />
       )}
     </WorkspacePage>
-  );
-}
-
-// Pagination Controls Component
-function PaginationControls({
-  currentPage,
-  totalResults,
-  resultsPerPage,
-  onPageChange,
-}: {
-  currentPage: number;
-  totalResults: number;
-  resultsPerPage: number;
-  onPageChange: (page: number) => void;
-}) {
-  const totalPages = Math.ceil(totalResults / resultsPerPage);
-  const hasNextPage = currentPage < totalPages;
-  const hasPrevPage = currentPage > 1;
-  
-  const startResult = (currentPage - 1) * resultsPerPage + 1;
-  const endResult = Math.min(currentPage * resultsPerPage, totalResults);
-
-  return (
-    <div className="mt-5 flex flex-col gap-3 rounded-2xl border-[3px] border-ink bg-white px-5 py-4 shadow-md sm:flex-row sm:items-center sm:justify-between">
-      <div className="text-sm text-gray-600 text-center sm:text-left">
-        Showing {startResult}-{endResult} of {totalResults.toLocaleString()} results
-      </div>
-      <div className="grid grid-cols-2 gap-2 sm:flex">
-        <button
-          onClick={() => onPageChange(currentPage - 1)}
-          disabled={!hasPrevPage}
-          className="flex items-center justify-center gap-1 rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 shadow-sm press"
-        >
-          <ChevronLeft className="w-4 h-4" />
-          Previous
-        </button>
-        <button
-          onClick={() => onPageChange(currentPage + 1)}
-          disabled={!hasNextPage}
-          className="flex items-center justify-center gap-1 rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 shadow-sm press"
-        >
-          Next
-          <ChevronRight className="w-4 h-4" />
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -609,7 +566,7 @@ function ThreadSearchResults({
                 navigate(`/u/threads/${thread.id}`);
               }
             }}
-            className={`group press cursor-pointer overflow-hidden rounded-2xl border-[3px] bg-white p-5 shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark ${
+            className={`group press cursor-pointer overflow-hidden rounded-2xl border-[3px] bg-white p-5 shadow-md hover:bg-cream/30 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark ${
               isSelected ? 'border-ink ring-2 ring-cloud-dark bg-stone-50/60' : 'border-ink'
             }`}
           >

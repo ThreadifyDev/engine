@@ -181,7 +181,7 @@ const ComparisonNodeCard = memo(function ComparisonNodeCard({
     return (
       <div
         style={cardStyle}
-        className={`flex cursor-pointer flex-col justify-center px-3.5 py-2 text-ink transition-transform hover:-translate-y-0.5 ${
+        className={`flex cursor-pointer flex-col justify-center px-3.5 py-2 text-ink transition-[box-shadow] hover:ring-2 hover:ring-cloud-dark/70 ${
           hasRules ? 'rounded-2xl' : 'h-[56px] rounded-full'
         }`}
       >
@@ -222,7 +222,7 @@ const ComparisonNodeCard = memo(function ComparisonNodeCard({
   return (
     <div
       style={cardStyle}
-      className="flex cursor-pointer flex-col justify-between rounded-xl px-3 py-2 text-ink transition-transform hover:-translate-y-0.5"
+      className="flex cursor-pointer flex-col justify-between rounded-xl px-3 py-2 text-ink transition-[box-shadow] hover:ring-2 hover:ring-cloud-dark/70"
     >
       <Handle type="target" position={targetPosition} className={`!h-2.5 !w-2.5 !border-2 !border-ink ${handleBg}`} />
       <div className="space-y-1.5">

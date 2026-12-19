@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2, ChevronRight } from 'lucide-react';
 import { graphqlClient, type StepStateInfo } from '~/lib/graphql';
 import { RecordedActor } from './RecordedActor';
+import { isFailedStatus } from './execution';
 
 // Helper function to calculate execution time from startedAt and finishedAt
 function calculateExecutionTime(startedAt?: string, finishedAt?: string): string | null {
@@ -76,7 +77,7 @@ export function StepHistoryContent({
                           </span>
                           <span className={`text-xs px-1.5 py-0.5 rounded-full ${
                             item.status === 'success' ? 'bg-green-200 text-ink ring-2 ring-inset ring-ink' :
-                            item.status === 'failed' ? 'bg-red-200 text-ink ring-2 ring-inset ring-ink' :
+                            isFailedStatus(item.status) ? 'bg-red-200 text-ink ring-2 ring-inset ring-ink' :
                             'bg-gray-100 text-gray-700'
                           }`}>
                             {item.status}
@@ -151,15 +152,15 @@ export function StepHistoryContent({
                         {item.metadata && (
                           <div>
                             <div className={`text-xs font-medium mb-1 ${
-                              item.status === 'failed' ? 'text-red-600' : 
+                              isFailedStatus(item.status) ? 'text-red-600' : 
                               item.status === 'success' ? 'text-green-600' : 
                               'text-gray-600'
                             }`}>
-                              {item.status === 'failed' ? 'Error Message' : 
+                              {isFailedStatus(item.status) ? 'Error Message' : 
                                item.status === 'success' ? 'Success Message' : 'Message'}
                             </div>
                             <div className={`text-sm ${
-                              item.status === 'failed' ? 'text-red-700' : 
+                              isFailedStatus(item.status) ? 'text-red-700' : 
                               item.status === 'success' ? 'text-green-700' : 
                               'text-gray-700'
                             }`}>

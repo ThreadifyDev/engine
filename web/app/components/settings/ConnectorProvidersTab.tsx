@@ -55,7 +55,7 @@ export function ConnectorProvidersView({
         {/* Fused Provider Card */}
         {canFused && <Link
           to={`/u/connectors/providers/fused${teamQuery}`}
-          className="group flex flex-col justify-between rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark"
+          className="group flex flex-col justify-between rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md transition-[box-shadow,background-color] hover:bg-cream/30 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark"
         >
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-3">
@@ -112,7 +112,7 @@ export function ConnectorProvidersView({
         </Link>}
 
         {canNango && <Link to={`/u/connectors/providers/nango${teamQuery}`}
-          className="group flex flex-col justify-between rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark">
+          className="group flex flex-col justify-between rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md transition-[box-shadow,background-color] hover:bg-cream/30 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark">
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -207,7 +207,7 @@ export function ConnectorProvidersTab({
       {showWebhooks && (
         <Link
           to={`/u/connectors/webhooks${effectiveTeam ? `?team=${encodeURIComponent(effectiveTeam)}` : ''}`}
-          className="group flex items-center gap-3 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark"
+          className="group flex items-center gap-3 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md transition-[box-shadow,background-color] hover:bg-cream/30 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark"
         >
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-cream text-ink">
             <Webhook size={18} aria-hidden="true" />

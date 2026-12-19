@@ -1,6 +1,4 @@
 // API client for backend communication
-import type { ProfileView } from '~/components/profiles/view/profile-view';
-
 import { getConfig } from '../config.client';
 
 import { browserHeaders, csrfToken, purgeLegacyToken } from './browser-session';
@@ -29,11 +27,6 @@ function sanitizeErrorMessage(raw: string): string {
     }
   }
   return raw;
-}
-
-export interface ProfileViewResponse {
-  data: { profile_type_id: string; definition: ProfileView | null; requests: unknown[]; revision: number; updated_at: string | null; updated_by: string };
-  can_manage: boolean;
 }
 
 import type { RulebookDeprecation, RulebookImporter, RulebookSharing } from '~/components/rulebooks/rulebook';
@@ -629,15 +622,7 @@ class ApiClient {
     });
   }
 
-  getProfileView(typeId: string): Promise<ProfileViewResponse> {
-    return graphqlClient.readDocument('query EntityProfileView($typeId: ID!) { entityProfileView(typeId: $typeId) }', 'entityProfileView', { typeId });
-  }
-
   // --- Entity Profile Management ---
-  async listEntityProfileTypes(): Promise<any> {
-    return graphqlClient.readDocument('query EntityProfileTypeDefinitions { entityProfileTypeDefinitions }', 'entityProfileTypeDefinitions');
-  }
-
   async archiveEntityProfileType(slug: string): Promise<any> {
     return this.delete(`/entity-profile-types/${encodeURIComponent(slug)}`);
   }
@@ -903,14 +888,6 @@ class ApiClient {
   }
 }
 
-export interface EntityTypeMetric {
-  id: string;
-  key: string;
-  name: string;
-  unit: string;
-  groupBy: string[];
-}
-
 export interface TeamRecord {
   id: string;
   company_id: string;
@@ -942,19 +919,6 @@ export interface EntityProfileType {
   team?: TeamRef;
   created_at: string;
   updated_at: string;
-  metrics?: EntityTypeMetric[];
-}
-
-export interface EntityProfileMetrics {
-  entityProfileId: string;
-  totalDeliveries: number;
-  completedSuccessfully: number;
-  validationViolations: number;
-  deliveryHealthScore: number | null;
-  prevDeliveryHealthScore: number | null;
-  healthTrendSlope: number | null;
-  averageDeliveryTimeMs: number;
-  lastCalculatedAt: string;
 }
 
 export interface EntityProfile {
@@ -962,11 +926,10 @@ export interface EntityProfile {
   refKey: string;
   companyId: string;
   profileTypeId: string;
-  profileType?: { name: string; type: string[]; description?: string; metricsConfig?: EntityTypeMetric[] };
+  profileType?: { id?: string; slug?: string | null; name: string; type: string[]; description?: string };
   name: string;
   createdAt: string;
   lastActiveAt: string;
-  metrics: EntityProfileMetrics;
 }
 
 export const api = new ApiClient();

@@ -6,6 +6,8 @@ import {
   ArrowUpDown,
   Check,
   ChevronDown,
+  Eye,
+  EyeOff,
   KeyRound,
   Layers,
   Link2,
@@ -32,9 +34,9 @@ import { SearchableSelect } from '~/components/SearchableSelect';
 import { useTeams } from '~/hooks/useTeams';
 
 const primaryButton =
-  'inline-flex items-center justify-center gap-2 rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm transition press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark focus-visible:ring-offset-2 disabled:opacity-40';
+  'press inline-flex items-center justify-center gap-2 rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark focus-visible:ring-offset-2 disabled:opacity-40';
 const secondaryButton =
-  'inline-flex items-center justify-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm transition hover:bg-stone-50 press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark disabled:opacity-40';
+  'press inline-flex items-center justify-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark disabled:opacity-40';
 const rowIconButton =
   'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-stone-300 bg-white text-stone-600 transition hover:border-ink hover:bg-stone-50 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark disabled:opacity-40';
 const textInput =
@@ -148,10 +150,25 @@ export interface FusedConnectorViewProps {
 
 function WebhookSecretActions({ value, onDismiss }: { value: string; onDismiss?: () => void }) {
   const [failed, setFailed] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   return (
     <>
-      <div className="mt-3 flex items-center gap-2">
-        <CopyButton text={value} label="Copy signing secret" onCopyResult={success => setFailed(!success)} />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 max-w-md flex-1 items-center gap-1 rounded-lg border-2 border-ink bg-white p-1 pl-3">
+          <code className="min-w-0 flex-1 truncate font-mono text-xs text-ink" aria-label="Webhook signing secret">
+            {revealed ? value : '••••••••••••••••••••••••'}
+          </code>
+          <button
+            type="button"
+            onClick={() => setRevealed(r => !r)}
+            aria-label={revealed ? 'Hide signing secret' : 'Reveal signing secret'}
+            title={revealed ? 'Hide signing secret' : 'Reveal signing secret'}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-stone-500 transition-colors hover:bg-stone-100 hover:text-ink"
+          >
+            {revealed ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+          </button>
+          <CopyButton text={value} label="Copy signing secret" compact onCopyResult={success => setFailed(!success)} />
+        </div>
         <button type="button" className={secondaryButton} onClick={onDismiss}>Dismiss</button>
       </div>
       {failed && (
@@ -221,8 +238,8 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
   return (
     <section className="w-full space-y-5 text-stone-900" aria-label="Fused connector settings">
       {teams.length > 1 && props.onSelectTeam && (
-        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-          <span>Team</span>
+        <div className="flex flex-col items-start gap-1.5">
+          <span className="text-xs font-bold uppercase tracking-wide text-stone-500">Team</span>
           <SearchableSelect
             aria-label="Team scope"
             value={props.selectedTeam || status.team.slug}
@@ -234,7 +251,7 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
               label: t.name,
               badge: t.slug,
             }))}
-            className="min-w-[180px]"
+            className="w-fit min-w-[11rem] max-w-xs"
           />
         </div>
       )}

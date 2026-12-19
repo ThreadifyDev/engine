@@ -147,3 +147,13 @@ test('rule review opens the first rule and keeps each other rule selectable by n
   assert.doesNotMatch(html, /Check the total/);
   assert.match(render(false), /Check the total/);
 });
+
+test('profile drafts keep presentation options for the layout preview', () => {
+  const preview = { kind: 'profile', definition: { slug: 'c', name: 'C', refs: ['id'], metrics: [{ key: 'on_time', label: 'On time', unit: '%' }], overview: { schemaVersion: 1, title: 'T', description: '', range: '30d', columns: 2, blocks: [
+    { id: 'g', source: 'configuredMetric', metricKey: 'on_time', title: '', display: 'gauge', accent: 'green', width: 'wide', goal: 95 },
+    { id: 'd', source: 'details', title: 'Details', accent: 'orange' },
+  ] } } };
+  const view = draftProfileView(preview);
+  assert.deepEqual(view.blocks[0], { id: 'g', source: 'configuredMetric', title: 'On time', metricId: 'on_time', display: 'gauge', accent: 'green', width: 'wide', goal: 95 });
+  assert.deepEqual(view.blocks[1], { id: 'd', source: 'details', title: 'Details', accent: 'orange' });
+});

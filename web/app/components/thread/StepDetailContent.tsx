@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { graphqlClient, type StepStateInfo, type ThreadNotification, type ValidationResultInfo } from '~/lib/graphql';
 import { RecordedActor } from './RecordedActor';
-import { hasIssue } from './execution';
+import { hasIssue, isFailedStatus } from './execution';
 import { PreviousSteps } from './PreviousSteps';
 
 // Calculate duration between two timestamps
@@ -158,7 +158,7 @@ export function StepDetailContent({
             <AlertTriangle className="w-6 h-6 text-orange-600" />
           ) : step.status === 'success' ? (
             <CheckCircle2 className="w-6 h-6 text-green-600" />
-          ) : step.status === 'failed' ? (
+          ) : isFailedStatus(step.status) ? (
             <XCircle className="w-6 h-6 text-red-600" />
           ) : step.status === 'in_progress' ? (
             <Clock className="w-6 h-6 text-blue-600" />
@@ -170,7 +170,7 @@ export function StepDetailContent({
         <div className="flex flex-wrap items-center gap-2">
           <span className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-full ${
             step.status === 'success' ? 'bg-green-200 text-ink ring-2 ring-inset ring-ink' :
-            step.status === 'failed' ? 'bg-red-200 text-ink ring-2 ring-inset ring-ink' :
+            isFailedStatus(step.status) ? 'bg-red-200 text-ink ring-2 ring-inset ring-ink' :
             step.status === 'violated' ? 'bg-orange-200 text-ink ring-2 ring-inset ring-ink' :
             step.status === 'in_progress' ? 'bg-blue-200 text-ink ring-2 ring-inset ring-ink' :
             'bg-gray-100 text-gray-800'
@@ -208,7 +208,7 @@ export function StepDetailContent({
       {/* Error/Success Message Display */}
       {step.history && step.history.length > 0 && step.history[0].metadata && (
         <div className={`rounded-xl border-2 border-ink ${
-          step.status === 'failed' ? 'bg-red-50' : 
+          isFailedStatus(step.status) ? 'bg-red-50' : 
           step.status === 'success' ? 'bg-green-50' : 
           'bg-yellow-50'
         }`}>
@@ -218,7 +218,7 @@ export function StepDetailContent({
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                {step.status === 'failed' ? (
+                {isFailedStatus(step.status) ? (
                   <XCircle className="w-4 h-4 text-red-600" />
                 ) : step.status === 'success' ? (
                   <CheckCircle2 className="w-4 h-4 text-green-600" />
@@ -226,11 +226,11 @@ export function StepDetailContent({
                   <Clock className="w-4 h-4 text-yellow-600" />
                 )}
                 <h5 className={`text-sm font-semibold ${
-                  step.status === 'failed' ? 'text-red-900' : 
+                  isFailedStatus(step.status) ? 'text-red-900' : 
                   step.status === 'success' ? 'text-green-900' : 
                   'text-yellow-900'
                 }`}>
-                  {step.status === 'failed' ? 'Error Message' : 
+                  {isFailedStatus(step.status) ? 'Error Message' : 
                    step.status === 'success' ? 'Success Message' : 'Message'}
                 </h5>
               </div>
@@ -243,7 +243,7 @@ export function StepDetailContent({
           {showErrorMessage && (
             <div className="px-4 pb-4">
               <div className={`text-sm leading-relaxed ${
-                step.status === 'failed' ? 'text-red-800' : 
+                isFailedStatus(step.status) ? 'text-red-800' : 
                 step.status === 'success' ? 'text-green-800' : 
                 'text-yellow-800'
               }`}>

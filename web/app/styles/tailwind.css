@@ -2,6 +2,17 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Profile view grid: a "wide" block spans two cells only when two cells fit
+ * (2 × 14.5rem + 1rem gap), whatever the sidebar or agent panel leaves. */
+.profile-view-grid {
+  container-type: inline-size;
+}
+@container (min-width: 30rem) {
+  .profile-view-wide {
+    grid-column: span 2 / span 2;
+  }
+}
+
 /*
  * Threadify's cartoon look, shared with threadify.dev: ink outlines on cream
  * paper, Lilita One headings, Nunito text, Space Mono code, hard offset shadows.
@@ -181,12 +192,13 @@
     background: theme('colors.coral.DEFAULT');
     animation: bob 1.2s ease-in-out infinite;
   }
-  /* Buttons that lift on hover and squash when pressed, like the homepage CTAs. */
+  /* Interactive buttons/cards: deepen the hard shadow on hover without moving
+   * the hit-box (which causes edge oscillation and subpixel blur), and squash
+   * crisply on press. */
   .press {
-    transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    transition: box-shadow 0.15s ease, background-color 0.15s ease, color 0.15s ease;
   }
   .press:hover:not(:disabled):not([aria-disabled="true"]) {
-    transform: translate(-2px, -2px);
     box-shadow: 4px 4px 0 0 theme('colors.ink');
   }
   .press:active:not(:disabled):not([aria-disabled="true"]) {

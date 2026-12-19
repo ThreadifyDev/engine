@@ -1,27 +1,43 @@
 import { useEffect, useState } from 'react';
-import { api, type EntityProfile } from '~/lib/api';
-import OverviewTab from '../OverviewTab';
+import type { EntityProfile } from '~/lib/api';
+import { graphqlClient, type ProfileMetricDefInfo } from '~/lib/graphql';
 import ProfileViewRenderer from './ProfileViewRenderer';
-import { defaultView, withMetricPresentations, validateProfileView, type ProfileView } from './profile-view';
+import { defaultView, validateProfileView, withMetricPresentations, type ProfileView } from './profile-view';
 
 export default function SavedProfileOverview({ profile, type }: { profile: EntityProfile; type: string }) {
-  const [state, setState] = useState<{ definition: ProfileView | null; loading: boolean; error: string }>({ definition: null, loading: true, error: '' });
+  const slug = profile.profileType?.slug || type;
+  const [state, setState] = useState<{ definition: ProfileView | null; fields: ProfileMetricDefInfo[]; loading: boolean }>({
+    definition: null,
+    fields: [],
+    loading: true,
+  });
+
   useEffect(() => {
     let active = true;
-    setState({ definition: null, loading: true, error: '' });
-    api.getProfileView(profile.profileTypeId).then(result => {
-      const definition = result.data.definition ? validateProfileView(result.data.definition) : null;
-      if (active) setState({ definition, loading: false, error: '' });
-    }).catch(() => {
-      if (active) setState({ definition: null, loading: false, error: 'The shared view could not be loaded. Showing the standard overview. Reload to try again.' });
-    });
+    setState({ definition: null, fields: [], loading: true });
+    graphqlClient
+      .getProfileVersions(slug)
+      .then(res => {
+        if (!active) return;
+        const liveVer = res?.profile.liveVersion;
+        const ver = (liveVer ? res?.versions.find(v => v.version === liveVer) : null) ?? res?.versions[0];
+        let definition: ProfileView | null = null;
+        if (ver?.overview) {
+          try {
+            definition = validateProfileView(ver.overview);
+          } catch {
+            definition = null;
+          }
+        }
+        setState({ definition, fields: ver?.metrics ?? [], loading: false });
+      })
+      .catch(() => {
+        if (active) setState({ definition: null, fields: [], loading: false });
+      });
     return () => { active = false; };
-  }, [profile.companyId, profile.profileTypeId]);
-  if (state.loading) return <p role="status" className="py-8 text-sm text-stone-500">Loading shared profile view…</p>;
-  const metrics = profile.profileType?.metricsConfig ?? [];
-  const definition = state.definition || metrics.length ? withMetricPresentations(state.definition ?? defaultView(), metrics) : null;
-  return <>
-    {state.error && <p role="alert" className="mb-4 rounded-lg border-2 border-ink bg-sun-light p-3 text-sm font-semibold text-ink">{state.error}</p>}
-    {definition ? <><p className="mb-4 text-xs text-stone-500">Shared profile view</p><ProfileViewRenderer definition={definition} profile={profile} type={type} /></> : <OverviewTab profile={profile} metrics={profile.metrics ?? {}} />}
-  </>;
+  }, [slug]);
+
+  if (state.loading) return <p role="status" className="py-8 text-sm text-stone-500">Loading profile view…</p>;
+  const definition = state.definition ?? withMetricPresentations(defaultView(), state.fields);
+  return <ProfileViewRenderer definition={definition} profile={profile} type={type} fields={state.fields} />;
 }

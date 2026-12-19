@@ -1,8 +1,12 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router';
 import { graphqlClient, type Thread } from '~/lib/graphql';
 import { Activity, Search, Calendar } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
+import Pagination, { parsePageParam } from '~/components/Pagination';
 import { ThreadIntegrityIcon } from '~/components/thread/ThreadIntegrityIcon';
+
+const PAGE_SIZE = 20;
 
 export default function HistoryTab({
   profileId,
@@ -13,16 +17,30 @@ export default function HistoryTab({
   refValue: string;
   navigate: (path: string) => void;
 }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = parsePageParam(searchParams.get('page'));
+  const offset = (page - 1) * PAGE_SIZE;
+
   const [threads, setThreads] = useState<Thread[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const loadedRef = useRef(false);
+
+  const setPage = (nextPage: number, replace = false) => {
+    const safeNext = Math.max(1, nextPage);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (safeNext <= 1) next.delete('page');
+        else next.set('page', String(safeNext));
+        return next;
+      },
+      { replace },
+    );
+  };
 
   useEffect(() => {
-    if (loadedRef.current) return;
-    loadedRef.current = true;
-
+    let active = true;
     (async () => {
       try {
         setIsLoading(true);
@@ -30,16 +48,22 @@ export default function HistoryTab({
         // Query by profileId (backend resolves the reference keys)
         const res = await graphqlClient.getEntityProfileHistory({
           profileID: profileId,
+          limit: PAGE_SIZE,
+          offset,
         });
+        if (!active) return;
         setThreads(res.threads || []);
         setTotalCount(res.totalCount || 0);
       } catch (err: any) {
-        setError(err.message || 'Failed to load thread history');
+        if (active) setError(err.message || 'Failed to load thread history');
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     })();
-  }, [profileId, refValue]);
+    return () => {
+      active = false;
+    };
+  }, [profileId, offset]);
 
   if (isLoading) {
     return (
@@ -136,10 +160,10 @@ export default function HistoryTab({
                         .map(([key, value]) => (
                           <span
                             key={key}
-                            className="inline-flex max-w-full min-w-0 flex-wrap items-center rounded border-2 border-ink bg-gray-100 px-1.5 py-0.5 text-xs"
+                            className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-1 rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-xs"
                           >
-                            <span className="break-all font-semibold text-gray-700">{key}:</span>
-                            <span className="ml-0.5 break-all font-mono font-medium text-gray-900">{String(value)}</span>
+                            <span className="break-all font-medium text-gray-500">{key}:</span>
+                            <span className="break-all font-mono text-gray-700">{String(value)}</span>
                           </span>
                         ))}
                       {Object.keys(refs).length > 2 && (
@@ -160,6 +184,15 @@ export default function HistoryTab({
           </div>
         );
       })}
+
+      <Pagination
+        page={page}
+        pageSize={PAGE_SIZE}
+        total={totalCount}
+        onPageChange={setPage}
+        itemLabel="threads"
+        variant="standalone"
+      />
     </div>
   );
 }

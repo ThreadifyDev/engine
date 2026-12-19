@@ -141,7 +141,7 @@ export default function RulebookDetail() {
                       </Link>
                     )}
                     {(canAssignTeam || canManage) && rulebook?.name && (
-                      <OverflowMenu className="shrink-0" variant="plain" label="Actions for this rulebook" buttonLabel="Actions"
+                      <OverflowMenu className="shrink-0" label="Actions for this rulebook" buttonLabel="Actions"
                         items={[
                           ...(canManage ? [{ label: detailRulebook?.deprecation ? 'Edit deprecation' : 'Deprecate', icon: <ShieldAlert className="h-4 w-4" />, onClick: () => setShowDeprecateModal(true) }] : []),
                           ...(canAssignTeam ? [{ label: 'Move to team', icon: <ArrowRightLeft className="h-4 w-4" />, onClick: () => setShowMoveModal(true) }] : []),

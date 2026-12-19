@@ -15,13 +15,12 @@ import {
   Trash2,
   UserPlus,
   ChevronDown,
-  MoreHorizontal,
   X,
 } from 'lucide-react';
 import { getConfig } from '~/config.client';
 import { graphqlClient, type StepStateInfo, type TeamRef, type Thread } from '~/lib/graphql';
 import { usePermissions } from '~/components/SessionProvider';
-import type { StepRules } from './execution';
+import { isFailedStatus, type StepRules } from './execution';
 import { ThreadRulebookLink } from './ThreadRulebookLink';
 
 export interface ThreadHeaderProps {
@@ -90,7 +89,7 @@ export function ThreadHeader({
   // Count step statuses in a single pass
   const { successCount, failedCount, violatedCount, pendingCount } = steps.reduce(
     (acc, step) => {
-      if (step.status === 'failed') {
+      if (isFailedStatus(step.status)) {
         acc.failedCount++;
       } else if (rules.get(step)?.issueCount) {
         acc.violatedCount++;
@@ -494,17 +493,16 @@ export function ThreadHeader({
             aria-label="Thread actions"
             aria-expanded={actionsOpen}
             aria-haspopup="menu"
-            className="inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-lg text-ink hover:bg-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark lg:h-auto lg:w-auto lg:border-2 lg:border-ink lg:bg-white lg:px-3 lg:py-1.5 lg:text-xs lg:font-extrabold lg:shadow-sm"
+            className="press inline-flex items-center justify-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
           >
-            <MoreHorizontal className="h-5 w-5 lg:hidden" />
-            <span className="hidden lg:inline">Actions</span>
-            <ChevronDown className={`hidden h-3.5 w-3.5 transition-transform lg:block ${actionsOpen ? 'rotate-180' : ''}`} />
+            Actions
+            <ChevronDown size={14} aria-hidden="true" className={`transition-transform ${actionsOpen ? 'rotate-180' : ''}`} />
           </button>
           {actionsOpen && (
             <div
               role="menu"
               aria-label="Thread actions"
-              className="absolute right-0 top-full z-50 mt-2 w-44 rounded-xl border border-gray-200 bg-white p-1.5 shadow-[0_8px_24px_rgba(27,27,47,0.12)] lg:border-2 lg:border-ink lg:shadow-md"
+              className="absolute right-0 top-full z-50 mt-2 w-48 rounded-xl border-[2.5px] border-ink bg-white p-1.5 shadow-md"
             >
               <div role="none" className="flex items-center justify-between pl-3 text-xs font-semibold text-ink">
                 <span>Thread ID</span>

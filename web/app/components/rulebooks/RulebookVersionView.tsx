@@ -2,9 +2,10 @@ import { lazy, Suspense } from 'react';
 import RuleList from './RuleList';
 import { Link, useSearchParams } from 'react-router';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowDownToLine } from 'lucide-react';
+import { ArrowDownToLine, BarChart2, BookOpen, Code2 } from 'lucide-react';
 import { api } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
+import { TabBar } from '~/components/TabBar';
 import RulebookLifecycle from '~/components/rulebooks/RulebookLifecycle';
 import RulebookResults from '~/components/rulebooks/RulebookResults';
 import {
@@ -138,33 +139,70 @@ function RulebookSource({ versionData, uploadedBy, sharedFromOtherTeam, highligh
   );
 }
 
-const tabs: { key: VersionTab; label: string }[] = [
-  { key: 'rules', label: 'Rules' },
-  { key: 'results', label: 'Results' },
-  { key: 'source', label: 'Source' },
-];
-
 function VersionTabs({ current, count, showResults }: { current: VersionTab; count: number; showResults: boolean }) {
-  const [searchParams] = useSearchParams();
-  const hrefFor = (key: VersionTab) => {
-    const next = new URLSearchParams(searchParams);
-    if (key === 'rules') next.delete('tab');
-    else next.set('tab', key);
-    if (key !== 'results') next.delete('days');
-    if (key !== 'source') next.delete('rule');
-    const query = next.toString();
-    return query ? `?${query}` : '?';
+  const [, setSearchParams] = useSearchParams();
+  const selectTab = (key: VersionTab) => {
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev);
+        if (key === 'rules') next.delete('tab');
+        else next.set('tab', key);
+        if (key !== 'results') next.delete('days');
+        if (key !== 'source') next.delete('rule');
+        return next;
+      },
+      { replace: true },
+    );
   };
+  const items = [
+    {
+      value: 'rules' as VersionTab,
+      text: `Rules (${count})`,
+      label: (
+        <>
+          <BookOpen className="h-4 w-4" aria-hidden="true" />
+          <span>Rules</span>
+          <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-xs font-bold tabular-nums text-ink ring-1 ring-ink/30">
+            {count}
+          </span>
+        </>
+      ),
+    },
+    ...(showResults
+      ? [
+          {
+            value: 'results' as VersionTab,
+            text: 'Results',
+            label: (
+              <>
+                <BarChart2 className="h-4 w-4" aria-hidden="true" />
+                <span>Results</span>
+              </>
+            ),
+          },
+        ]
+      : []),
+    {
+      value: 'source' as VersionTab,
+      text: 'Source',
+      label: (
+        <>
+          <Code2 className="h-4 w-4" aria-hidden="true" />
+          <span>Source</span>
+        </>
+      ),
+    },
+  ];
   return (
-    <nav aria-label="Version views" className="mb-4 flex gap-6 border-b border-stone-300">
-      {tabs.filter(tab => showResults || tab.key !== 'results').map(tab => (
-        <Link key={tab.key} to={hrefFor(tab.key)} replace aria-current={current === tab.key ? 'page' : undefined}
-          className={`inline-flex items-center gap-2 border-b-2 py-3 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark ${current === tab.key ? 'border-ink text-ink' : 'border-transparent text-stone-500 hover:text-ink'}`}>
-          {tab.label}
-          {tab.key === 'rules' && <span className="rounded-md bg-sun-light px-1.5 text-xs font-bold text-ink">{count}</span>}
-        </Link>
-      ))}
-    </nav>
+    <TabBar
+      label="Version views"
+      value={current}
+      onChange={selectTab}
+      panelId="rulebook-version-panel"
+      className="mb-6 sm:!w-fit"
+      selectOnMobile
+      items={items}
+    />
   );
 }
 
@@ -209,7 +247,7 @@ export default function RulebookVersionView({ id, version, lifecycle, sharedFrom
   return (
     <>
       <VersionTabs current={tab} count={codeRules(data).length} showResults={Boolean(lifecycle)} />
-      <div className={lifecycle ? 'grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]' : undefined}>
+      <div id="rulebook-version-panel" role="tabpanel" aria-label="Rulebook version content" className={lifecycle ? 'grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]' : undefined}>
         {tab === 'results' && lifecycle ? (
           <RulebookResults name={lifecycle.name} version={version}
             status={displayStatus(version, data.status, lifecycle.info)} defaultVersion={defaultVersion(lifecycle.info)} />

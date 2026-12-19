@@ -69,6 +69,9 @@ async function request(path: string, init: RequestInit = {}) {
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     const detail = payload?.detail || payload?.error;
+    if (path.startsWith('client-tools/') && (response.status === 404 || (response.status === 409 && typeof detail === 'string' && detail.toLowerCase().includes('expired')))) {
+      throw new Error('That question expired before your answer was sent. Ask again to continue.');
+    }
     throw new Error(typeof detail === 'string' ? detail : response.status === 503 || response.status === 502 || response.status === 404
       ? 'The agent is unavailable. Check the Engine’s agent connection.'
       : `Threadify agent request failed (${response.status})`);

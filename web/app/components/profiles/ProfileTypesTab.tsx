@@ -1,44 +1,167 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router';
-import type { EntityProfileType } from '~/lib/api';
-import { Trash2, ArrowRight, ArrowRightLeft, Settings } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { ArrowRight, ArrowRightLeft, Layers3, Trash2, UserCircle } from 'lucide-react';
 import { api } from '~/lib/api';
+import { graphqlClient, type ProfileDefinitionSummary } from '~/lib/graphql';
 import { formatTeamError } from '~/lib/team-errors';
 import { MoveToTeamModal } from '~/components/MoveToTeamModal';
+import OverflowMenu, { type OverflowItem } from '~/components/OverflowMenu';
+import Pagination, { parsePageParam } from '~/components/Pagination';
+import SearchBox from '~/components/SearchBox';
 import { useSession } from '~/components/SessionProvider';
 import { TeamChip } from '~/components/TeamChip';
-import { resolveTeamRef, useTeams } from '~/hooks/useTeams';
+import { TeamSelect } from '~/components/TeamSelect';
+import { useTeams } from '~/hooks/useTeams';
 import { GuideDisclosure } from '~/components/GettingStartedGuide';
 import ProfileCliGuide from './ProfileCliGuide';
 import ProfileGettingStarted from './ProfileGettingStarted';
 
-interface ProfileTypesTabProps {
-  profileTypes: EntityProfileType[];
-  isLoading: boolean;
-  error: string | null;
-  onRefresh: () => Promise<void>;
+const PAGE_SIZE = 20;
+
+function displayDate(value?: string) {
+  if (!value) return 'Date unavailable';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? 'Date unavailable'
+    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefresh }: ProfileTypesTabProps) {
-  const navigate = useNavigate();
-  const { user, can } = useSession();
+export default function ProfileTypesTab() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { can } = useSession();
   const canDelete = can('entity_profile_type.delete');
   const canAssignTeam = can('team.assign');
-  const { activeTeams, teamById, isLoading: teamsLoading, invalidate: invalidateTeams } = useTeams({
+  const { activeTeams, isLoading: teamsLoading, invalidate: invalidateTeams } = useTeams({
     includeDeleted: false,
     enabled: can('team.read') || canAssignTeam,
   });
 
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [deleteData, setDeleteData] = useState<EntityProfileType | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const page = parsePageParam(searchParams.get('page'));
+  const offset = (page - 1) * PAGE_SIZE;
+  const urlQuery = searchParams.get('q') || '';
+  const teamFilter = searchParams.get('team') || '';
 
-  const [moveData, setMoveData] = useState<EntityProfileType | null>(null);
+  const [items, setItems] = useState<ProfileDefinitionSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState(urlQuery);
+  const [refresh, setRefresh] = useState(0);
+
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteData, setDeleteData] = useState<ProfileDefinitionSummary | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [moveData, setMoveData] = useState<ProfileDefinitionSummary | null>(null);
+
+  const setPage = (nextPage: number, replace = false) => {
+    const safeNext = Math.max(1, nextPage);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (safeNext <= 1) next.delete('page');
+        else next.set('page', String(safeNext));
+        return next;
+      },
+      { replace },
+    );
+  };
+
+  const commitSearch = (nextValue: string, replace = false) => {
+    const trimmed = nextValue.trim();
+    if (trimmed === urlQuery) {
+      setRefresh((v) => v + 1);
+      return;
+    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (trimmed) next.set('q', trimmed);
+        else next.delete('q');
+        next.delete('page');
+        return next;
+      },
+      { replace },
+    );
+  };
+
+  const setTeamFilter = (nextTeam: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextTeam) next.set('team', nextTeam);
+      else next.delete('team');
+      next.delete('page');
+      return next;
+    });
+  };
+
+  const clearFilters = () => {
+    setSearch('');
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('q');
+      next.delete('team');
+      next.delete('page');
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    setSearch(urlQuery);
+  }, [urlQuery]);
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === urlQuery) return;
+    const timer = window.setTimeout(() => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmed) next.set('q', trimmed);
+          else next.delete('q');
+          next.delete('page');
+          return next;
+        },
+        { replace: true },
+      );
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search, urlQuery, setSearchParams]);
+
+  useEffect(() => {
+    if (!api.isAuthenticated()) return;
+    let active = true;
+    setIsLoading(true);
+    setError(null);
+    graphqlClient
+      .getProfileDefinitions({
+        search: urlQuery || undefined,
+        team: teamFilter || undefined,
+        limit: PAGE_SIZE,
+        offset,
+      })
+      .then((res) => {
+        if (!active) return;
+        setItems(res.items || []);
+        setTotal(res.totalCount || 0);
+      })
+      .catch((cause) => {
+        if (active) setError(formatTeamError(cause, 'Failed to load profile types'));
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [urlQuery, teamFilter, offset, refresh]);
+
+  const hasFilters = Boolean(urlQuery || teamFilter);
 
   const handleMove = async (targetTeamId: string) => {
     if (!moveData) return;
     await api.moveEntityProfileTypeTeam(moveData.id || moveData.slug, targetTeamId);
-    await Promise.all([onRefresh(), invalidateTeams()]);
+    await invalidateTeams();
+    setRefresh((v) => v + 1);
   };
 
   const handleDelete = async () => {
@@ -48,7 +171,9 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
       setIsDeleting(true);
       await api.archiveEntityProfileType(deleteData.slug);
       setDeleteData(null);
-      await Promise.all([onRefresh(), invalidateTeams()]);
+      await invalidateTeams();
+      if (items.length === 1 && page > 1) setPage(page - 1, true);
+      setRefresh((v) => v + 1);
     } catch (err) {
       setDeleteError(formatTeamError(err, 'Failed to archive profile type'));
     } finally {
@@ -57,108 +182,190 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-[3px] border-ink bg-white px-6 py-5 shadow-md">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight text-stone-900">Profile types <span className="ml-2 rounded-full bg-cream px-2.5 py-1 text-xs font-extrabold text-ink ring-2 ring-inset ring-ink">{profileTypes.length}</span></h2>
-          <p className="mt-1 text-sm text-stone-500">Define the entities and metrics tracked across your threads.</p>
-        </div>
-      </div>
-
-      {/* Content */}
-      <div className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
-        {isLoading ? (
-          <div className="flex flex-col items-center p-12 text-center text-stone-500">
-            <div className="w-8 h-8 border-[3px] border-ink/15 border-t-ink rounded-full animate-spin mb-3"></div>
-            Loading profile types...
+    <>
+      <section
+        aria-label="Profile library"
+        className="isolate transform-gpu rounded-2xl border-[3px] border-ink bg-white shadow-md"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-t-[13px] border-b border-stone-200 px-5 py-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-200 text-ink ring-2 ring-inset ring-ink">
+              <Layers3 className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold text-stone-900">Profile types</h2>
+              <p className="text-xs text-stone-500">
+                {total}{' '}
+                {hasFilters
+                  ? total === 1
+                    ? 'matching profile type'
+                    : 'matching profile types'
+                  : total === 1
+                    ? 'profile type in this workspace'
+                    : 'profile types in this workspace'}
+              </p>
+            </div>
           </div>
-        ) : error ? (
-          <div className="p-8 text-center text-red-600">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            {canAssignTeam && (
+              <TeamSelect
+                aria-label="Filter by team"
+                teams={activeTeams}
+                valueKey="slug"
+                includeAllOption
+                allLabel="All teams"
+                value={teamFilter}
+                onChange={setTeamFilter}
+                className="rounded-lg border-2 border-ink bg-stone-50 px-3 py-2.5 text-sm text-stone-900 focus:border-ink focus:bg-white focus:outline-none focus:ring-[3px] focus:ring-cloud-dark sm:w-44"
+              />
+            )}
+            <SearchBox
+              label="Search profile types"
+              placeholder="Search profile types"
+              value={search}
+              onChange={setSearch}
+              onSubmit={() => commitSearch(search)}
+              onClear={() => {
+                setSearch('');
+                commitSearch('', true);
+              }}
+              isLoading={isLoading && Boolean(urlQuery)}
+            />
+          </div>
+        </div>
+
+        {error && (
+          <div role="alert" className="border-b-2 border-ink bg-[#FFE3E3] px-5 py-3 text-sm font-bold text-red-800 sm:px-6">
             {error}
           </div>
-        ) : profileTypes.length === 0 ? (
+        )}
+
+        {isLoading ? (
+          <div role="status" className="space-y-3 p-6">
+            {[0, 1, 2].map((item) => (
+              <div key={item} className="h-20 animate-pulse rounded-xl bg-stone-100" />
+            ))}
+            <span className="sr-only">Loading profile types</span>
+          </div>
+        ) : items.length === 0 && !hasFilters ? (
           <ProfileGettingStarted />
+        ) : items.length === 0 ? (
+          <div className="flex flex-col items-center px-6 py-16 text-center">
+            <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100 text-stone-500">
+              <UserCircle className="h-6 w-6" />
+            </span>
+            <h3 className="text-base font-semibold text-stone-900">No matching profile types</h3>
+            <p className="mt-2 max-w-sm text-sm leading-6 text-stone-500">
+              Try a different filter or clear your search.
+            </p>
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="mt-5 text-sm font-medium text-emerald-700 hover:text-emerald-800"
+            >
+              Clear filters
+            </button>
+          </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2 xl:grid-cols-3">
-            {profileTypes.map((pt) => {
-              const ptTeam = pt.team ?? resolveTeamRef(pt.team_id, teamById, user);
+          <ul className="divide-y divide-stone-100">
+            {items.map((pt) => {
+              const hasLive = Boolean(pt.liveVersion && pt.liveVersion > 0);
+              const latestVer = pt.latestVersion || 1;
+              const hasNewerDraft = hasLive && latestVer > (pt.liveVersion ?? 0);
+              const rowActions: OverflowItem[] = [];
+              if (canAssignTeam) {
+                rowActions.push({
+                  label: 'Move to team',
+                  icon: <ArrowRightLeft className="h-4 w-4" aria-hidden="true" />,
+                  onClick: () => setMoveData(pt),
+                });
+              }
+              if (canDelete) {
+                rowActions.push({
+                  label: 'Archive',
+                  icon: <Trash2 className="h-4 w-4" aria-hidden="true" />,
+                  danger: true,
+                  onClick: () => setDeleteData(pt),
+                });
+              }
+
               return (
-              <div 
-                key={pt.id} 
-                className="press group flex min-w-0 flex-col rounded-xl border-2 border-ink bg-white p-5 shadow-sm"
-              >
-                <div className="flex justify-between items-start gap-2 mb-3">
-                  <div className="min-w-0 flex-1">
-                    <h3 className="min-w-0 break-words text-base font-semibold text-stone-900">{pt.name}</h3>
-                    {ptTeam && (
-                      <div className="mt-1">
-                        <TeamChip team={ptTeam} compact />
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 gap-1">
-                    {canAssignTeam && (
-                      <button
-                        type="button"
-                        title="Move to team"
-                        aria-label={`Move ${pt.name} to team`}
-                        onClick={() => setMoveData(pt)}
-                        className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
-                      >
-                        <ArrowRightLeft className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {canDelete && (
-                      <button
-                        title="Archive"
-                        onClick={() => setDeleteData(pt)}
-                        className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-1 mb-3">
-                  {pt.type.map(t => (
-                    <code key={t} className="rounded-md border-2 border-ink bg-emerald-200 px-2 py-0.5 font-mono text-[11px] text-ink">
-                      {t}
-                    </code>
-                  ))}
-                </div>
-                <p className="line-clamp-2 flex-1 text-sm leading-6 text-stone-600">
-                  {pt.description || <span className="text-gray-400 italic">No description</span>}
-                </p>
-
-                {pt.metrics && pt.metrics.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-1">
-                    {pt.metrics.map((metric) => (
-                      <span key={metric.id} className="inline-flex items-center gap-1 text-[10px] font-medium bg-blue-200 text-ink border-2 border-ink px-1.5 py-0.5 rounded">
-                        <Settings className="w-2.5 h-2.5" />
-                        {metric.name || metric.key}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                <div className="mt-5 flex items-center justify-between gap-3 border-t border-stone-100 pt-4 text-xs text-stone-500">
-                  <span>{pt.updated_at ? `Updated ${new Date(pt.updated_at).toLocaleDateString()}` : '—'}</span>
-                  <button type="button"
-                    className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-700 hover:text-emerald-900"
-                    onClick={() => navigate(`/u/profiles/${encodeURIComponent(pt.name || '')}`)}
+                <li
+                  key={pt.id}
+                  className="group flex items-center gap-2 px-3 py-2 transition-colors last:rounded-b-[13px] hover:bg-stone-50 sm:px-4"
+                >
+                  <Link
+                    to={`/u/profiles/${encodeURIComponent(pt.slug || pt.name || '')}`}
+                    className="flex min-w-0 flex-1 items-center gap-4 rounded-lg px-2 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark sm:px-3"
                   >
-                    View profiles <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+                    <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-white text-stone-500 sm:flex">
+                      <UserCircle className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-stone-900">{pt.name}</span>
+                        {hasLive ? (
+                          <span className="rounded-md bg-emerald-200 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink ring-1 ring-ink/40">
+                            {hasNewerDraft ? `Live v${pt.liveVersion}` : 'Live'}
+                          </span>
+                        ) : (
+                          <span className="rounded-md bg-sun-light px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink ring-1 ring-ink/40">
+                            Draft
+                          </span>
+                        )}
+                        {hasNewerDraft && (
+                          <span className="rounded-md bg-sun-light px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink ring-1 ring-ink/40">
+                            v{latestVer} draft
+                          </span>
+                        )}
+                        {pt.team && <TeamChip team={pt.team} compact />}
+                      </span>
+                      <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-stone-500">
+                        <span className="truncate">{pt.description || 'Entity profile'}</span>
+                        {pt.refs.length > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono text-[11px] text-stone-500">{pt.refs.join(', ')}</span>
+                          </>
+                        )}
+                      </span>
+                    </span>
+                    <span className="hidden text-xs text-stone-500 md:block">
+                      Updated {displayDate(pt.updatedAt || pt.createdAt)}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-md border-2 border-ink px-2 py-1 text-xs font-semibold text-ink ${
+                        hasLive ? 'bg-emerald-200' : 'bg-sun-light'
+                      }`}
+                    >
+                      v{latestVer}
+                    </span>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-stone-400 transition-transform group-hover:translate-x-0.5 group-hover:text-stone-700" />
+                  </Link>
+                  <OverflowMenu
+                    variant="plain"
+                    className="shrink-0"
+                    label={`Options for ${pt.name}`}
+                    items={rowActions}
+                  />
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
-      </div>
 
-      {!isLoading && !error && profileTypes.length > 0 && (
+        {!isLoading && (
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            onPageChange={setPage}
+            variant="embedded"
+          />
+        )}
+      </section>
+
+      {!isLoading && !error && (items.length > 0 || hasFilters) && (
         <GuideDisclosure openLabel="Create a profile type with the CLI" closeLabel="Hide CLI guide">
           <ProfileCliGuide />
         </GuideDisclosure>
@@ -171,7 +378,7 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
         resourceName={moveData?.name ?? ''}
         resourceLabel="profile type"
         submitLabel="Move profile type"
-        currentTeamId={moveData?.team_id || moveData?.team?.id}
+        currentTeamId={moveData?.team?.id}
         teams={activeTeams}
         teamsLoading={teamsLoading}
         consequences={({ target, current }) => [
@@ -184,40 +391,45 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
 
       {/* Delete/Archive Confirmation Modal */}
       {deleteData && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-2xl border-[3px] border-ink bg-white p-6 text-center shadow-xl">
-            <div className="w-12 h-12 rounded-full border-[2.5px] border-ink bg-coral-light mx-auto flex items-center justify-center mb-4 shadow-sm">
-              <Trash2 className="w-6 h-6 text-ink" strokeWidth={2.4} />
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full border-[2.5px] border-ink bg-coral-light shadow-sm">
+              <Trash2 className="h-6 w-6 text-ink" strokeWidth={2.4} />
             </div>
-            <h3 className="font-display text-xl text-ink mb-2">Archive Profile Type?</h3>
-            <p className="text-sm text-gray-500 mb-6">
+            <h3 className="mb-2 font-display text-xl text-ink">Archive Profile Type?</h3>
+            <p className="mb-6 text-sm text-gray-500">
               Are you sure you want to archive <strong>{deleteData.name}</strong>? This will stop tracking new profiles of this type, but existing data will be preserved.
             </p>
             {deleteError && (
-              <div className="mb-4 p-3 bg-red-50 text-red-600 text-sm rounded border-2 border-ink text-left">
+              <div className="mb-4 rounded border-2 border-ink bg-red-50 p-3 text-left text-sm text-red-600">
                 {deleteError}
               </div>
             )}
-            <div className="flex gap-3 justify-center">
+            <div className="flex justify-center gap-3">
               <button
-                onClick={() => { setDeleteData(null); setDeleteError(null); }}
-                className="px-4 py-2 text-sm font-extrabold text-ink bg-white border-2 border-ink rounded hover:bg-gray-50 transition-colors shadow-sm press"
+                type="button"
+                onClick={() => {
+                  setDeleteData(null);
+                  setDeleteError(null);
+                }}
+                className="press rounded border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink shadow-sm transition-colors hover:bg-gray-50"
                 disabled={isDeleting}
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleDelete}
                 disabled={isDeleting}
-                className="press px-4 py-2 text-sm font-extrabold text-ink bg-coral rounded-lg border-[2.5px] border-ink shadow-sm disabled:opacity-50 flex items-center gap-2"
+                className="press flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-coral px-4 py-2 text-sm font-extrabold text-ink shadow-sm disabled:opacity-50"
               >
-                {isDeleting && <div className="w-3.5 h-3.5 border-2 border-ink/30 border-t-ink rounded-full animate-spin" />}
+                {isDeleting && <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-ink/30 border-t-ink" />}
                 Archive Profile Type
               </button>
             </div>
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

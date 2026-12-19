@@ -160,7 +160,7 @@ export default function JobsPage() {
         <button
           type="button"
           onClick={() => setRefreshTick((n) => n + 1)}
-          className="inline-flex items-center gap-2 rounded-lg border-2 border-ink bg-white px-3.5 py-2 text-sm font-bold text-ink shadow-[2px_2px_0_0_#1a1a1a] transition hover:-translate-y-0.5"
+          className="press inline-flex items-center gap-2 rounded-lg border-2 border-ink bg-white px-3.5 py-2 text-sm font-bold text-ink shadow-sm hover:bg-cream/60"
         >
           <RefreshCw className="h-4 w-4" />
           Refresh
@@ -235,10 +235,10 @@ export default function JobsPage() {
                   key={`${j.kind}-${j.name}`}
                   type="button"
                   onClick={() => setSelectedJob(active ? '' : j.name)}
-                  className={`text-left rounded-2xl border-2 p-5 transition ${
+                  className={`text-left rounded-2xl border-2 p-5 transition-[box-shadow,background-color] ${
                     active
-                      ? 'border-ink bg-amber-50/70 shadow-[4px_4px_0_0_#1a1a1a]'
-                      : 'border-ink bg-white shadow-[2px_2px_0_0_#1a1a1a] hover:-translate-y-0.5'
+                      ? 'border-ink bg-amber-50/70 shadow-md'
+                      : 'border-ink bg-white shadow-sm hover:bg-cream/40 hover:shadow-md'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">

@@ -1,22 +1,26 @@
 import { TabBar } from '~/components/TabBar';
 import { useState, useEffect, useMemo } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router';
 import { type EntityProfile } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
+import CopyButton from '~/components/CopyButton';
 import { RefCard, Referee } from '~/components/Mascots';
 import {
   Activity,
+  ArrowLeft,
+  Braces,
   ChevronLeft,
-  History as HistoryIcon, LayoutDashboard, BarChart2
+  Code2,
+  History as HistoryIcon,
+  LayoutDashboard,
 } from 'lucide-react';
 
 import SavedProfileOverview from '~/components/profiles/view/SavedProfileOverview';
-import MetricsTab from '~/components/profiles/MetricsTab';
-import DeliveryHealthTab from '~/components/profiles/DeliveryHealthTab';
+import ProfileDataTab from '~/components/profiles/ProfileDataTab';
 import HistoryTab from '~/components/profiles/HistoryTab';
 
-type TabType = 'overview' | 'history' | 'metrics' | 'delivery-health';
+type TabType = 'overview' | 'data' | 'history';
 
 export default function EntityProfileDetail() {
   const params = useParams();
@@ -27,8 +31,13 @@ export default function EntityProfileDetail() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const urlTab = searchParams.get('tab') as TabType | null;
-  const activeTab: TabType = (urlTab === 'history' || urlTab === 'overview' || urlTab === 'metrics' || urlTab === 'delivery-health') ? urlTab : 'overview';
+  const urlTab = searchParams.get('tab');
+  const activeTab: TabType =
+    urlTab === 'data' || urlTab === 'metrics'
+      ? 'data'
+      : urlTab === 'history'
+        ? 'history'
+        : 'overview';
 
   useEffect(() => {
     if (!type || !refKey) {
@@ -67,16 +76,10 @@ export default function EntityProfileDetail() {
     return <SavedProfileOverview key={profile.id} profile={profile} type={type!} />;
   }, [profile, type]);
 
-  const memoizedDeliveryHealthTab = useMemo(() => {
+  const memoizedDataTab = useMemo(() => {
     if (!refKey || !type) return null;
-    return <DeliveryHealthTab refKey={refKey} type={type} />;
+    return <ProfileDataTab refKey={refKey} type={type} />;
   }, [refKey, type]);
-
-  const memoizedMetricsTab = useMemo(() => {
-    if (!refKey || !type) return null;
-    const hasMetricsConfig = ((profile as any)?.profileType?.metricsConfig?.length ?? 0) > 0;
-    return <MetricsTab refKey={refKey} type={type} hasMetricsConfig={hasMetricsConfig} />;
-  }, [refKey, type, (profile as any)?.profileType?.metricsConfig?.length]);
 
   const memoizedHistoryTab = useMemo(() => {
     if (!profile || !refKey) return null;
@@ -128,56 +131,87 @@ export default function EntityProfileDetail() {
 
   return (
     <AppLayout>
-      <div className="min-h-screen overflow-hidden bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
+      <div className="min-h-screen overflow-hidden bg-cream px-4 py-4 sm:px-7 sm:py-6 lg:px-10">
         <div className="mx-auto max-w-6xl">
-        {/* Back */}
-        <button
-          onClick={() => navigate(type ? `/u/profiles/${encodeURIComponent(type)}` : '/u/profiles')}
-          className="mb-4 flex items-center text-sm font-medium text-gray-600 transition-colors hover:text-gray-900 sm:mb-6"
-        >
-          ← Back to Profiles
-        </button>
+        {/* Identity header — directly on bg-cream matching Rulebook & Profile Type headers */}
+        <header className="mb-6 min-w-0">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <Link
+              to={type ? `/u/profiles/${encodeURIComponent(type)}` : '/u/profiles'}
+              className="inline-flex min-h-11 min-w-10 shrink-0 items-center gap-1.5 text-sm font-semibold text-stone-500 hover:text-stone-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Back to {profile.profileType?.name || type || 'Profiles'}</span>
+            </Link>
+            {type && (
+              <Link
+                to={`/u/profiles/${encodeURIComponent(type)}?tab=source`}
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-ink hover:bg-stone-200/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark"
+              >
+                <Code2 className="h-4 w-4" aria-hidden="true" />
+                <span>View source</span>
+              </Link>
+            )}
+          </div>
 
-        {/* Identity header */}
-        <header className="mb-7 min-w-0 rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8">
-          <p className="eyebrow mb-4">Entity profiles / {type}</p>
-          <h1 className="break-words text-4xl leading-[1.05] text-ink sm:text-5xl">
+          <h1 className="[overflow-wrap:anywhere] text-2xl leading-tight text-ink sm:text-3xl">
             {profile.name || refKey}
           </h1>
           {profile.profileType?.name && (
-            <p className="mt-1 text-sm text-gray-500">{profile.profileType.name}</p>
+            <p className="mt-1 text-xs font-medium text-stone-500">{profile.profileType.name}</p>
           )}
-          <details className="group mt-3 text-sm text-gray-500">
-            <summary className="w-fit cursor-pointer rounded hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cloud-dark">
-              Reference details
-            </summary>
-            <dl className="mt-3 space-y-3 border-l border-gray-200 pl-4 text-xs">
-              <div>
-                <dt className="mb-1 font-medium text-gray-600">Reference</dt>
-                <dd className="break-all font-mono text-gray-700">{profile.refKey}</dd>
-              </div>
-              {!!profile.profileType?.type?.length && (
-                <div>
-                  <dt className="mb-1 font-medium text-gray-600">Identifier fields</dt>
-                  <dd className="break-words text-gray-700">{profile.profileType.type.join(', ')}</dd>
+
+          {/* References — matches ThreadHeader External References chip layout */}
+          {(() => {
+            const refFields = profile.profileType?.type?.length ? profile.profileType.type : ['ref'];
+            return (
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2">
+                <div className="flex shrink-0 items-center gap-2 text-xs font-semibold text-gray-700">
+                  <span>External References</span>
+                  <span className="rounded-full bg-cream px-1.5 py-0.5 text-xs text-ink ring-2 ring-inset ring-ink">
+                    {refFields.length}
+                  </span>
                 </div>
-              )}
-            </dl>
-          </details>
+                <div
+                  role="region"
+                  aria-label="External references"
+                  tabIndex={0}
+                  className="scrollbar-hide flex min-w-0 flex-wrap items-center gap-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cloud-dark"
+                >
+                  {refFields.map((field) => (
+                    <div
+                      key={field}
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-xs"
+                    >
+                      <span className="font-medium text-gray-500" title={field}>{field}:</span>
+                      <span className="font-mono text-gray-700" title={profile.refKey}>
+                        {profile.refKey}
+                      </span>
+                      <CopyButton text={profile.refKey} label={`Copy ${field} value`} compact />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </header>
 
-        <TabBar label="Entity profile" value={activeTab} onChange={tab => setSearchParams(prev => { prev.set('tab', tab); return prev; })} panelId="profile-panel" className="mb-6" selectOnMobile
+        <TabBar label="Entity profile" value={activeTab} onChange={tab => setSearchParams(prev => {
+          const next = new URLSearchParams(prev);
+          if (tab === 'overview') next.delete('tab');
+          else next.set('tab', tab);
+          if (tab !== 'history') next.delete('page');
+          return next;
+        })} panelId="profile-panel" className="mb-6 sm:!w-fit" selectOnMobile
           items={[
             {value:'overview',text:'Overview',label:<><LayoutDashboard className="h-4 w-4" />Overview</>},
-            {value:'delivery-health',text:'Delivery Health',label:<><BarChart2 className="h-4 w-4" />Delivery Health</>},
-            {value:'metrics',text:'Metrics',label:<><BarChart2 className="h-4 w-4" />Metrics</>},
+            {value:'data',text:'Data / JSON',label:<><Braces className="h-4 w-4" />Data / JSON</>},
             {value:'history',text:'History',label:<><HistoryIcon className="h-4 w-4" />History</>}
           ]} />
 
         <div id="profile-panel" role="tabpanel" aria-label="Entity profile content" className="min-w-0 mt-4">
           {activeTab === 'overview' && memoizedOverviewTab}
-          {activeTab === 'delivery-health' && memoizedDeliveryHealthTab}
-          {activeTab === 'metrics' && memoizedMetricsTab}
+          {activeTab === 'data' && memoizedDataTab}
           {activeTab === 'history' && memoizedHistoryTab}
         </div>
         </div>

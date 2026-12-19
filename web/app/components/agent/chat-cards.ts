@@ -1,5 +1,5 @@
 import type { CodeRule, RulebookImport } from '../rulebooks/rulebook';
-import { defaultView, type ProfileView } from '../profiles/view/profile-view';
+import { defaultView, type ProfileView, type ProfileViewBlock } from '../profiles/view/profile-view';
 import { browserHeaders } from '~/lib/browser-session';
 
 export type DraftKind = 'rulebook' | 'profile';
@@ -8,7 +8,7 @@ export type DraftPreview =
   | { kind: 'profile'; definition: {
     slug: string; name: string; description?: string; refs: string[];
     metrics: { key: string; label: string; unit?: string }[];
-    overview?: Omit<ProfileView, 'blocks'> & { blocks: { id: string; source: string; title: string; metricKey?: string; display?: 'card' | 'table' | 'line' | 'bar' }[] };
+    overview?: Omit<ProfileView, 'blocks'> & { blocks: (Pick<ProfileViewBlock, 'id' | 'title' | 'display' | 'accent' | 'width' | 'goal'> & { source: string; metricKey?: string })[] };
   } };
 export type DraftCard = { id: string; type: 'draft'; kind: DraftKind; source: string; preview: DraftPreview; revision: number };
 export type QuestionCard = { id: string; type: 'question'; question: string; options: string[]; multiple: boolean; status: 'pending' | 'answered' | 'cancelled'; answer?: string };
@@ -46,6 +46,9 @@ export function draftProfileView(preview: Extract<DraftPreview, { kind: 'profile
     id: block.id, source: (block.metricKey ? 'configuredMetric' : block.source) as ProfileView['blocks'][number]['source'],
     title: block.title || definition.metrics?.find(metric => metric.key === block.metricKey)?.label || block.metricKey || block.source,
     ...(block.metricKey ? { metricId: block.metricKey, display: block.display } : {}),
+    ...(block.accent ? { accent: block.accent } : {}),
+    ...(block.width ? { width: block.width } : {}),
+    ...(block.goal !== undefined ? { goal: block.goal } : {}),
   })) };
 }
 

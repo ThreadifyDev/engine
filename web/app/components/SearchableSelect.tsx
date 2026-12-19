@@ -253,9 +253,10 @@ export function SearchableSelect({
   };
 
   const canPortal = open && typeof document !== 'undefined' && Boolean(document.body);
+  const widthClass = /\bw-\S+/.test(className) ? '' : 'w-full';
 
   return (
-    <div className={`relative w-full ${className}`}>
+    <div className={`relative ${widthClass} ${className}`.trim()}>
       {name && <input type="hidden" name={name} value={value} />}
       <button
         ref={triggerRef}

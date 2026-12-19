@@ -1,7 +1,6 @@
 import { browserHeaders, purgeLegacyToken } from './browser-session';
 // GraphQL client connecting directly to the configured Threadify engine.
 import { getConfig } from '../config.client';
-import type { EntityTypeMetric } from './api';
 import type { RulebookResults } from '../components/rulebooks/results';
 import type { RulebookDeprecation, RulebookImport, RulebookImporter, RulebookReach, RulebookSharing, RulebookVersion, RulebookVersionsInfo } from '../components/rulebooks/rulebook';
 import type { Decision, DraftResult, PathsResult, ThreadSelectors } from '../components/rulebooks/generate';
@@ -1162,21 +1161,17 @@ class GraphQLClient {
           profileType {
             id
             companyId
+            slug
             name
             type
             description
             team { ${TEAM_REF_FIELDS} }
-            metricsConfig { id key name unit groupBy }
           }
           items {
             id
             refKey
             name
             lastActiveAt
-            metrics {
-              totalDeliveries
-              deliveryHealthScore
-            }
           }
         }
       }
@@ -1185,7 +1180,7 @@ class GraphQLClient {
       entityProfilesByType: {
         items: EntityProfileListItem[];
         totalCount: number;
-        profileType?: { id?: string; name: string; type: string[]; description?: string; team?: TeamRef; metricsConfig?: EntityTypeMetric[] };
+        profileType?: { id?: string; slug?: string | null; name: string; type: string[]; description?: string; team?: TeamRef };
       };
     }>(query, {
       type: options.type,
@@ -1194,6 +1189,116 @@ class GraphQLClient {
       offset: options.offset ?? 0,
     });
     return data.entityProfilesByType;
+  }
+
+  async getProfileDefinitions(options?: {
+    search?: string;
+    team?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: ProfileDefinitionSummary[]; totalCount: number }> {
+    const query = `
+      query ProfileDefinitions($search: String, $team: String, $limit: Int, $offset: Int) {
+        profileDefinitions(search: $search, team: $team, limit: $limit, offset: $offset) {
+          totalCount
+          items {
+            id
+            slug
+            name
+            description
+            refs
+            status
+            latestVersion
+            liveVersion
+            team { ${TEAM_REF_FIELDS} }
+            createdAt
+            updatedAt
+          }
+        }
+      }
+    `;
+    const data = await this.request<{
+      profileDefinitions: { items: ProfileDefinitionSummary[]; totalCount: number };
+    }>(query, {
+      search: options?.search || null,
+      team: options?.team || null,
+      limit: options?.limit ?? 20,
+      offset: options?.offset ?? 0,
+    });
+    return data.profileDefinitions ?? { items: [], totalCount: 0 };
+  }
+
+  async getProfileVersions(slug: string): Promise<ProfileDefinitionVersionsResponse | null> {
+    const query = `
+      query ProfileVersions($slug: String!) {
+        profileVersions(slug: $slug) {
+          profile {
+            id
+            slug
+            name
+            description
+            refs
+            status
+            latestVersion
+            liveVersion
+            team { ${TEAM_REF_FIELDS} }
+          }
+          versions {
+            id
+            slug
+            version
+            status
+            origin
+            gitCommit
+            source
+            refs
+            sections {
+              key
+              label
+              description
+              fields { key section label description unit }
+            }
+            metrics { key section label description unit }
+            overview
+            createdAt
+            createdBy
+            publishedAt
+            publishedBy
+          }
+        }
+      }
+    `;
+    const fetchBySlug = async (candidate: string): Promise<ProfileDefinitionVersionsResponse | null> => {
+      try {
+        const data = await this.request<{ profileVersions: ProfileDefinitionVersionsResponse }>(query, {
+          slug: candidate,
+        });
+        return data.profileVersions ?? null;
+      } catch {
+        return null;
+      }
+    };
+
+    const direct = await fetchBySlug(slug);
+    if (direct) return direct;
+
+    // Route :type may be a display name (e.g. "Teams" or "Background check vendors")
+    // or mixed-case slug. Resolve the canonical slug from profileDefinitions.
+    try {
+      const list = await this.request<{
+        profileDefinitions: { items: Array<{ slug: string; name: string }> };
+      }>(`query ResolveProfileSlug { profileDefinitions { items { slug name } } }`);
+      const needle = slug.trim().toLowerCase();
+      const match = (list.profileDefinitions?.items ?? []).find(
+        (item) => item.slug.toLowerCase() === needle || item.name.trim().toLowerCase() === needle,
+      );
+      if (match && match.slug !== slug) {
+        return await fetchBySlug(match.slug);
+      }
+    } catch {
+      // Ignore fallback failures and let the page show its graceful unavailable state.
+    }
+    return null;
   }
 
   async getEntityProfile(options: { id?: string; refKey?: string; type?: string }): Promise<any> {
@@ -1206,25 +1311,14 @@ class GraphQLClient {
           profileTypeId
           profileType {
             id
+            slug
             name
             type
             team { ${TEAM_REF_FIELDS} }
-            metricsConfig { id key name unit groupBy }
           }
           name
           createdAt
           lastActiveAt
-          metrics {
-            entityProfileId
-            totalDeliveries
-            completedSuccessfully
-            validationViolations
-            deliveryHealthScore
-            prevDeliveryHealthScore
-            healthTrendSlope
-            averageDeliveryTimeMs
-            lastCalculatedAt
-          }
         }
       }
     `;
@@ -1233,28 +1327,76 @@ class GraphQLClient {
     return data.entityProfile;
   }
 
-  async getComputedMetrics(options: { id?: string; refKey?: string; type?: string; range: string }): Promise<any> {
+  async getEntityProfileData(options: {
+    id?: string;
+    refKey?: string;
+    type?: string;
+    sections?: string[];
+    range?: string;
+  }): Promise<ProfileDataPayload | null> {
     const query = `
-      query GetComputedMetrics($id: String, $refKey: String, $type: String, $range: String) {
+      query GetEntityProfileData($id: String, $refKey: String, $type: String, $sections: [String!], $range: String) {
         entityProfile(id: $id, refKey: $refKey, type: $type) {
-          computedMetrics(range: $range)
+          data(sections: $sections, range: $range) {
+            slug
+            name
+            version
+            refs
+            refValue
+            entityId
+            entityName
+            createdAt
+            lastActiveAt
+            range
+            evaluatedAt
+            sections {
+              key
+              label
+              description
+              data
+            }
+            data
+          }
         }
       }
     `;
-    const data = await this.request<{ entityProfile: { computedMetrics: any } }>(query, options);
-    return data.entityProfile?.computedMetrics ?? null;
+    const res = await this.request<{ entityProfile?: { data?: ProfileDataPayload | null } | null }>(query, options);
+    return res.entityProfile?.data ?? null;
   }
 
-  async getDeliveryHealthMetrics(options: { id?: string; refKey?: string; type?: string; range: string }): Promise<any> {
+  async getProfileData(options: {
+    slug: string;
+    refValue: string;
+    sections?: string[];
+    range?: string;
+    version?: number;
+  }): Promise<ProfileDataPayload> {
     const query = `
-      query GetDeliveryHealthMetrics($id: String, $refKey: String, $type: String, $range: String) {
-        entityProfile(id: $id, refKey: $refKey, type: $type) {
-          deliveryHealth(range: $range)
+      query ProfileData($slug: String!, $refValue: String!, $sections: [String!], $range: String, $version: Int) {
+        profileData(slug: $slug, refValue: $refValue, sections: $sections, range: $range, version: $version) {
+          slug
+          name
+          version
+          refs
+          refValue
+          entityId
+          entityName
+          createdAt
+          lastActiveAt
+          range
+          evaluatedAt
+          sections {
+            key
+            label
+            description
+            data
+          }
+          data
         }
       }
     `;
-    const data = await this.request<{ entityProfile: { deliveryHealth: any } }>(query, options);
-    return data.entityProfile?.deliveryHealth ?? null;
+    const res = await this.request<{ profileData: ProfileDataPayload }>(query, options);
+    return res.profileData;
   }
 
   async getThreadComparisonFlow(threadId: string): Promise<ThreadComparisonFlow> {
@@ -1322,15 +1464,96 @@ class GraphQLClient {
   }
 }
 
+export interface ProfileDefinitionSummary {
+  id: string;
+  slug: string;
+  name: string;
+  description?: string | null;
+  refs: string[];
+  status: string;
+  latestVersion: number;
+  liveVersion?: number | null;
+  team: TeamRef;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProfileMetricDefInfo {
+  key: string;
+  section?: string | null;
+  label: string;
+  description?: string | null;
+  unit?: string | null;
+}
+
+export interface ProfileSectionDefInfo {
+  key: string;
+  label: string;
+  description?: string | null;
+  fields: ProfileMetricDefInfo[];
+}
+
+export interface ProfileSectionData {
+  key: string;
+  label: string;
+  description?: string | null;
+  data: Record<string, unknown>;
+}
+
+export interface ProfileDataPayload {
+  slug: string;
+  name: string;
+  version: number;
+  refs: string[];
+  refValue: string;
+  entityId?: string | null;
+  entityName?: string | null;
+  createdAt?: string | null;
+  lastActiveAt?: string | null;
+  range: string;
+  evaluatedAt: string;
+  sections: ProfileSectionData[];
+  data: Record<string, Record<string, unknown>>;
+}
+
+export interface ProfileDefinitionVersionInfo {
+  id: string;
+  slug: string;
+  version: number;
+  status: string;
+  origin?: string | null;
+  gitCommit?: string | null;
+  source: string;
+  refs: string[];
+  sections?: ProfileSectionDefInfo[];
+  metrics: ProfileMetricDefInfo[];
+  overview?: unknown;
+  createdAt: string;
+  createdBy?: string | null;
+  publishedAt?: string | null;
+  publishedBy?: string | null;
+}
+
+export interface ProfileDefinitionVersionsResponse {
+  profile: {
+    id: string;
+    slug: string;
+    name: string;
+    description?: string | null;
+    refs: string[];
+    status: string;
+    latestVersion: number;
+    liveVersion?: number | null;
+    team: { id: string; name: string; slug?: string | null; isDefault?: boolean; deleted?: boolean };
+  };
+  versions: ProfileDefinitionVersionInfo[];
+}
+
 export interface EntityProfileListItem {
   id: string;
   refKey: string;
   name: string | null;
   lastActiveAt: string;
-  metrics: {
-    totalDeliveries: number;
-    deliveryHealthScore: number | null;
-  } | null;
 }
 
 export const graphqlClient = new GraphQLClient();

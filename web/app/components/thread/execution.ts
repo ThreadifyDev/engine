@@ -142,6 +142,11 @@ export function filterSequence(groups: StartGroup[], query: string, status: stri
   });
 }
 
+/** A step that didn't succeed: a business failure (`failed`) or an unexpected error (`error`). */
+export function isFailedStatus(status?: string | null) {
+  return status === 'failed' || status === 'error';
+}
+
 export function hasIssue(v: ValidationResultInfo) {
   return v.overallStatus === 'violated' || v.hasCriticalViolation || v.criticalCount > 0 ||
     v.warningCount > 0 || (v.validations?.length ?? 0) > 0;
@@ -187,7 +192,7 @@ export function executionRules(thread: Thread, flow?: ThreadComparisonFlow) {
       || violated.length || (step.status === 'violated' ? 1 : 0);
     const deniedCount = denied.reduce((n, c) => n + (c.denialCount || c.denials?.length || 1), 0);
     const triggeredCount = checks.filter(c => c.status === 'triggered').length;
-    const stepFailed = step.status === 'failed' || step.status === 'error';
+    const stepFailed = isFailedStatus(step.status);
     const warningOnly = issues.length > 0
       ? issues.every(v => v.warningCount > 0 && !v.hasCriticalViolation && !v.criticalCount && v.warningCount >= (v.validations?.length ?? 0))
       : violated.length > 0 && violated.every(c => c.severity === 'warning');
